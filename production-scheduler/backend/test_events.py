@@ -212,6 +212,8 @@ def test_event_api_flow(client):
 
     events = client.get(f"/events?order_id={order_id}").get_json()["events"]
     assert len(events) == 1 and events[0]["worker_id"] == "MO1"
+    assert len(client.get("/events?worker_id=MO1").get_json()["events"]) == 1
+    assert client.get("/events?worker_id=C1").get_json()["events"] == []
 
     orders = client.get("/orders").get_json()["orders"]
     assert [o["progress"] for o in orders if o["id"] == order_id] == [15.0]

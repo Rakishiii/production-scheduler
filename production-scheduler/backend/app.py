@@ -334,6 +334,11 @@ def index():
     return app.send_static_file("index.html")
 
 
+@app.route("/station")
+def station():
+    return app.send_static_file("station.html")
+
+
 def request_now():
     """Reference time: ?now=ISO datetime, ?date=YYYY-MM-DD (08:00 that day), else the clock."""
     try:
@@ -435,11 +440,12 @@ def create_event():
 
 @app.route("/events", methods=["GET"])
 def list_events():
-    """Recent events, optionally filtered by order and/or day (YYYY-MM-DD)."""
+    """Recent events, optionally filtered by order, worker and/or day (YYYY-MM-DD)."""
     sql, params = "SELECT * FROM work_events WHERE 1 = 1", []
-    if request.args.get("order_id"):
-        sql += " AND order_id = ?"
-        params.append(request.args["order_id"])
+    for field in ("order_id", "worker_id"):
+        if request.args.get(field):
+            sql += f" AND {field} = ?"
+            params.append(request.args[field])
     if request.args.get("date"):
         sql += " AND timestamp LIKE ?"
         params.append(request.args["date"] + "%")

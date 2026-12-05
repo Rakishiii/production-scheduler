@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Work station</title>
+    <link rel="icon" type="image/png" href="ba__1_-removebg-preview.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="theme.css" />
+    <style>
+      main { max-width: 1180px; margin: 0 auto; padding: 1.75rem 1.5rem 5rem; }
+
+      /* Picker */
+      .picker h1 { margin-bottom: 0.35rem; }
+      .picker > p { margin-bottom: 1.75rem; }
+      .role-group { margin-bottom: 1.75rem; }
+      .role-group h2 { margin-bottom: 0.75rem; }
+      .names { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.75rem; }
+      .name-btn {
+        display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem;
+        min-height: 84px; padding: 0.85rem 1rem;
+        border: 1px solid var(--line-strong); border-radius: var(--r);
+        background: var(--panel); text-align: left; cursor: pointer;
+      }
+      .name-btn:hover { border-color: var(--walnut); }
+      .name-btn strong { font-family: var(--font-tight); font-size: 1.5rem; font-weight: 600; }
+      .name-btn small { font-size: 0.9rem; color: var(--ink-soft); }
+      .name-btn.absent { background: transparent; border-style: dashed; }
+      .name-btn.absent small { color: var(--late); }
+
+      /* Worker view */
+      .worker-head { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
+      .worker-head h1 { font-size: 2.25rem; }
+      .worker-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 2rem; align-items: start; }
+      @media (max-width: 900px) { .worker-layout { grid-template-columns: 1fr; } }
+
+      .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: 0.75rem; }
+
+      .notice {
+        padding: 1rem 1.25rem; margin-bottom: 1.25rem;
+        border-left: 4px solid var(--late); background: var(--panel); border-radius: var(--r-sm);
+      }
+      .empty { padding: 1.5rem 1.25rem; border: 1px dashed var(--line-strong); border-radius: var(--r); color: var(--ink-soft); }
+
+      .tasks { display: flex; flex-direction: column; gap: 0.75rem; }
+      .task {
+        padding: 1.1rem 1.25rem 1.25rem;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-left: 4px solid var(--walnut);
+        border-radius: var(--r);
+      }
+      .task.idle { border-left-color: var(--line-strong); }
+      .task-top { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+      .task-order { display: flex; align-items: baseline; gap: 0.85rem; flex-wrap: wrap; }
+      .task-order h3 { font-size: 1.45rem; }
+      .task-order span { color: var(--ink-soft); }
+      .task-stage { font-family: var(--font-tight); font-size: 1.3rem; font-weight: 600; color: var(--walnut); }
+      .task-meta { display: flex; gap: 1.25rem; flex-wrap: wrap; margin: 0.4rem 0 0.9rem; color: var(--ink-soft); font-size: 0.95rem; }
+      .task-meta .running { color: var(--ok); font-weight: 600; }
+      .task-track { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.1rem; }
+      .task-track p { font-size: 0.95rem; }
+
+      .task-actions { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+      .task-actions .spacer { flex: 1; }
+      .stepper { display: inline-flex; align-items: stretch; border: 1px solid var(--line-strong); border-radius: var(--r); overflow: hidden; }
+      .stepper button { width: 52px; min-height: 52px; border: 0; background: var(--board); font-size: 1.5rem; cursor: pointer; }
+      .stepper button:disabled { opacity: 0.4; cursor: not-allowed; }
+      .stepper output { min-width: 3.25rem; display: grid; place-items: center; font-family: var(--font-tight); font-size: 1.5rem; font-weight: 600; background: var(--panel); }
+
+      details.more { margin-top: 2rem; }
+      details.more summary { cursor: pointer; font-family: var(--font-tight); font-size: 1.25rem; font-weight: 600; padding: 0.5rem 0; }
+      details.more summary span { font-family: var(--font); font-size: 0.95rem; font-weight: 400; color: var(--ink-soft); margin-left: 0.5rem; }
+      details.more .tasks { margin-top: 0.75rem; }
+
+      .entries { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+      .entries li { display: grid; grid-template-columns: 3.25rem 1fr auto; gap: 0.5rem; align-items: center; padding: 0.6rem 0; border-bottom: 1px solid var(--line); font-size: 0.95rem; }
+      .entries time { font-family: var(--font-tight); font-weight: 600; }
+      .entries .btn-quiet { min-height: 40px; font-size: 0.9rem; }
+      .entries .btn-quiet.confirm { color: var(--late); border-color: var(--late); }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/"><img src="image-removebg-preview%20(1).png" alt="" /><span>BA Cabinet Concepts</span></a>
+      <span class="place">Work station</span>
+      <span class="spacer"></span>
+      <span id="clock" class="clock"></span>
+      <button id="switchWorker" class="btn btn-quiet" type="button" hidden>Switch worker</button>
+    </header>
+
+    <main>
+      <section id="picker" class="picker" hidden>
+        <h1>Who is working at this station?</h1>
+        <p class="muted">Tap your name to see today's tasks.</p>
+        <div id="roleGroups"></div>
+      </section>
+
+      <section id="workerView" hidden>
+        <div class="worker-head">
+          <h1 id="workerName"></h1>
+          <span id="workerRole" class="muted"></span>
+        </div>
+        <div class="worker-layout">
+          <div>
+            <div id="absentNotice" class="notice" hidden>
+              You are marked absent today, so the plan gives you no tasks. If that is wrong, ask the office to remove the absence.
+            </div>
+            <div class="section-head">
+              <h2 id="tasksTitle">Today's tasks</h2>
+              <div class="legend">
+                <span style="--c: var(--unit-done)">Done here</span>
+                <span style="--c: var(--unit-ready)">Ready for you</span>
+                <span style="--c: var(--unit-wait)">Not ready yet</span>
+              </div>
+            </div>
+            <div id="plannedTasks" class="tasks"></div>
+            <details id="otherWork" class="more">
+              <summary>Other work ready for you<span id="otherCount"></span></summary>
+              <div id="otherTasks" class="tasks"></div>
+            </details>
+          </div>
+          <aside>
+            <div class="section-head"><h2>Your entries today</h2></div>
+            <ul id="entries" class="entries"></ul>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <script src="shared.js"></script>
+    <script src="station.js"></script>
+  </body>
+</html>

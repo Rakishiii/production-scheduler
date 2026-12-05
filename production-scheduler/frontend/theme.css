@@ -1,0 +1,154 @@
+/* BA Cabinet Concepts shop-floor theme. Shared by the station page and (Phase 4) the owner screens.
+   Palette comes from the shop's own laminate range: white board, graphite edge, AG-76 walnut. */
+
+:root {
+  --board: #f2f2ef;      /* page: white melamine */
+  --panel: #ffffff;
+  --ink: #23282c;        /* graphite */
+  --ink-soft: #5d646a;
+  --line: #d9dad4;
+  --line-strong: #b9bbb3;
+  --walnut: #5b4032;     /* AG-76, brand */
+  --walnut-deep: #43301f;
+  --oak: #c5ac80;        /* AG-63, highlight on dark */
+  --ok: #3d7556;
+  --warn: #a8701a;
+  --late: #ad3a2c;
+  --focus: #2f6fb0;
+
+  --unit-done: var(--walnut);
+  --unit-ready: var(--oak);
+  --unit-wait: #e4e4df;
+
+  --font: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-tight: "Barlow Semi Condensed", "Barlow", system-ui, sans-serif;
+
+  --r-sm: 4px;
+  --r: 6px;
+}
+
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--board);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 17px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+h1, h2, h3 { font-family: var(--font-tight); line-height: 1.15; margin: 0; }
+h1 { font-size: 1.75rem; font-weight: 600; }
+h2 { font-size: 1.25rem; font-weight: 600; }
+h3 { font-size: 1.1rem; font-weight: 600; }
+p { margin: 0; }
+
+button, input, select { font: inherit; color: inherit; }
+
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.muted { color: var(--ink-soft); }
+
+/* Top bar ------------------------------------------------------------------ */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1.5rem;
+  background: var(--walnut);
+  color: #fff;
+}
+.topbar .brand { display: flex; align-items: center; gap: 0.75rem; text-decoration: none; color: inherit; }
+.topbar .brand img { height: 44px; width: auto; }
+.topbar .brand span { font-family: var(--font-tight); font-size: 1.15rem; font-weight: 600; }
+.topbar .place { color: var(--oak); font-family: var(--font-tight); font-size: 1.15rem; }
+.topbar .spacer { flex: 1; }
+.topbar .clock { font-family: var(--font-tight); font-size: 1.15rem; }
+
+/* Buttons ------------------------------------------------------------------ */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 52px;
+  padding: 0 1.25rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--panel);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.btn:hover { border-color: var(--ink-soft); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary { background: var(--walnut); border-color: var(--walnut); color: #fff; }
+.btn-primary:hover { background: var(--walnut-deep); border-color: var(--walnut-deep); }
+.btn-quiet { background: transparent; border-color: transparent; color: var(--ink-soft); min-height: 44px; padding: 0 0.75rem; }
+.btn-quiet:hover { color: var(--ink); border-color: var(--line); }
+.topbar .btn-quiet { color: #fff; }
+.topbar .btn-quiet:hover { border-color: rgba(255, 255, 255, 0.4); }
+
+/* Unit track: one cell per cabinet unit in an order. The visual signature of the app. */
+.units {
+  display: grid;
+  grid-template-columns: repeat(var(--n, 10), minmax(6px, 18px));
+  gap: 3px;
+}
+.units i { height: 18px; border-radius: 2px; background: var(--unit-wait); }
+.units i.done { background: var(--unit-done); }
+.units i.ready { background: var(--unit-ready); }
+
+.legend { display: flex; gap: 1rem; font-size: 0.85rem; color: var(--ink-soft); }
+.legend span::before {
+  content: "";
+  display: inline-block;
+  width: 10px; height: 10px;
+  margin-right: 0.35rem;
+  border-radius: 2px;
+  vertical-align: -1px;
+  background: var(--c);
+}
+
+/* Laminate swatch next to a color code */
+.swatch {
+  display: inline-block;
+  width: 0.9em; height: 0.9em;
+  margin-right: 0.3em;
+  border-radius: 2px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  vertical-align: -0.1em;
+}
+
+/* Status words */
+.tag { font-weight: 600; font-size: 0.9rem; }
+.tag-ok { color: var(--ok); }
+.tag-warn { color: var(--warn); }
+.tag-late { color: var(--late); }
+
+/* Message line (toast) */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 1.5rem;
+  transform: translateX(-50%);
+  max-width: min(92vw, 560px);
+  padding: 0.85rem 1.25rem;
+  border-radius: var(--r);
+  background: var(--ink);
+  color: #fff;
+  font-weight: 500;
+  z-index: 50;
+}
+.toast.error { background: var(--late); }
+.toast[hidden] { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
