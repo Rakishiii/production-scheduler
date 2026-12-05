@@ -3,12 +3,14 @@
 People record facts (orders, absences, work events). Everything else is derived here.
 """
 
+import hashlib
+import hmac
 import os
+import re
 import sqlite3
 from datetime import date, datetime, time
 
 from flask import Flask, g, jsonify, request
-from flask_cors import CORS
 
 import scheduler
 from scheduler import PROCESS_NAMES, STAGE_HOURS, STAGE_ROLE
@@ -16,13 +18,31 @@ from scheduler import PROCESS_NAMES, STAGE_HOURS, STAGE_ROLE
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FRONTEND_DIR = os.path.join(BASE_DIR, "..", "frontend")
 
+
+def load_env_file(path):
+    """Read KEY=VALUE lines from a .env file into os.environ (real environment variables win)."""
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+load_env_file(os.path.join(BASE_DIR, "..", ".env"))
+
 app = Flask(__name__, static_folder=FRONTEND_DIR, static_url_path="")
 app.config["DB_PATH"] = os.environ.get("DB_PATH", os.path.join(BASE_DIR, "production.db"))
-CORS(app)
+# Bearer token for the /api/* endpoints that n8n calls. Unset means those endpoints are closed.
+app.config["API_TOKEN"] = os.environ.get("API_TOKEN", "")
+# No CORS: the pages are served by this app (same origin) and n8n calls server to server.
 
 TOTAL_STAGE_HOURS = sum(STAGE_HOURS.values())
 MIN_LEAD_DAYS = 7
 MIN_QUANTITY, MAX_QUANTITY = 3, 50
+CABINET_TYPES = ("Tall Cabinet", "Hanging Cabinet", "Shelves")
 
 RESOURCE_CATALOG = [
     {"id": "MO1", "role": "Machine Operator"},
@@ -81,6 +101,17 @@ CREATE TABLE IF NOT EXISTS work_events (
     units INTEGER NOT NULL DEFAULT 0 CHECK (units >= 0),
     timestamp TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    order_id INTEGER,
+    message TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_alerts_open ON alerts(key, resolved_at);
 CREATE INDEX IF NOT EXISTS idx_events_order ON work_events(order_id);
 CREATE INDEX IF NOT EXISTS idx_events_time ON work_events(timestamp);
 """
@@ -304,6 +335,8 @@ def validate_order_payload(payload, today):
     required = ["customer_name", "cabinet_type", "color", "quantity", "completion_date"]
     if not all(str(payload.get(key) or "").strip() for key in required):
         return None, "Missing required fields"
+    if str(payload["cabinet_type"]).strip() not in CABINET_TYPES:
+        return None, f"Cabinet type must be one of: {', '.join(CABINET_TYPES)}."
     try:
         quantity = int(str(payload["quantity"]).strip())
     except ValueError:
@@ -383,13 +416,21 @@ def get_orders():
     return jsonify({"orders": orders, "drafts": load_orders(conn, statuses=("draft",))})
 
 
-def collect_alerts(orders, plan, drafts, today):
+def customer_code(name):
+    """Code for a customer that is safe to send to the AI: codes pass through, names become a short hash."""
+    name = str(name).strip()
+    if re.fullmatch(r"[A-Z]{2,6}-\d{1,6}", name):
+        return name
+    return "C-" + hashlib.sha256(name.lower().encode("utf-8")).hexdigest()[:6].upper()
+
+
+def collect_alerts(orders, plan, drafts, today, customer=lambda o: o["customer_name"]):
     """Derived alerts, most urgent first. `key` is stable while the condition lasts."""
     alerts = []
     for order in orders:
         if order["status"] != "In Progress":
             continue
-        label = f"Order {order['id']} ({order['customer_name']})"
+        label = f"Order {order['id']} ({customer(order)})"
         due = date.fromisoformat(order["completion_date"])
         if order["projected_finish"] is None:
             alerts.append({"key": f"unplanned:{order['id']}", "severity": "high", "kind": "unplanned",
@@ -421,7 +462,7 @@ def collect_alerts(orders, plan, drafts, today):
         alerts.append({"key": f"absent:{plan['plan_date']}", "severity": "info", "kind": "absent", "order_id": None,
                        "message": f"Absent on {plan['plan_date']}: {', '.join(absent)}. Their work is planned for others where possible."})
     if drafts:
-        alerts.append({"key": "drafts", "severity": "info", "kind": "drafts", "order_id": None,
+        alerts.append({"key": f"drafts:{max(d['id'] for d in drafts)}", "severity": "info", "kind": "drafts", "order_id": None,
                        "message": f"{len(drafts)} draft order{'s' if len(drafts) != 1 else ''} waiting for confirmation."})
     rank = {"high": 0, "medium": 1, "info": 2}
     return sorted(alerts, key=lambda a: rank[a["severity"]])
@@ -592,6 +633,193 @@ def delete_attendance(record_id):
     if not deleted:
         return jsonify({"error": "Attendance record not found."}), 404
     return jsonify({"success": True})
+
+
+# ---------------------------------------------------------------------------
+# n8n API. Every /api/* route needs "Authorization: Bearer <API_TOKEN>".
+# Read-only, except draft orders, which only enter production after the owner confirms them.
+# ---------------------------------------------------------------------------
+
+MAX_OPEN_DRAFTS = 50
+
+
+@app.before_request
+def require_api_token():
+    if not request.path.startswith("/api/"):
+        return None
+    token = app.config["API_TOKEN"]
+    if not token:
+        return jsonify({"error": "API_TOKEN is not set on the server."}), 503
+    supplied = request.headers.get("Authorization", "")
+    if not hmac.compare_digest(supplied.encode("utf-8"), f"Bearer {token}".encode("utf-8")):
+        return jsonify({"error": "Missing or wrong API token."}), 401
+    return None
+
+
+def order_state(order, today):
+    """Plain-language state; mirrors orderStatus() in frontend/owner.js."""
+    if order["status"] == "Completed":
+        return "Done"
+    if order["projected_finish"] is None:
+        return "Cannot be planned"
+    if order["at_risk"]:
+        return "Overdue" if order["completion_date"] < today.isoformat() else "Behind plan"
+    if order["priority"] == "MEDIUM":
+        return "Tight"
+    return "On track"
+
+
+def ai_alerts(orders, plan, drafts, today):
+    return collect_alerts(orders, plan, drafts, today, customer=lambda o: customer_code(o["customer_name"]))
+
+
+@app.route("/api/summary/today", methods=["GET"])
+def api_summary_today():
+    """Compact state of the shop for the AI: customer codes only, no names or contact details."""
+    conn = get_db()
+    now = request_now()
+    today = now.date()
+    orders, plan = build_schedule(conn, now)
+    drafts = load_orders(conn, statuses=("draft",))
+    events = conn.execute(
+        "SELECT order_id, stage, worker_id, event_type, units, timestamp FROM work_events "
+        "WHERE timestamp LIKE ? ORDER BY id", (today.isoformat() + "%",)
+    ).fetchall()
+    absent_today = {row["worker_id"] for row in conn.execute("SELECT worker_id FROM attendance WHERE date = ?",
+                                                             (today.isoformat(),))}
+
+    finished_by_stage, activity = {}, {}
+    for e in events:
+        worker = activity.setdefault(e["worker_id"], {"finished": {}, "last": None})
+        worker["last"] = e
+        if e["event_type"] == "finish":
+            finished_by_stage[e["stage"]] = finished_by_stage.get(e["stage"], 0) + e["units"]
+            key = f"order {e['order_id']} {e['stage']}"
+            worker["finished"][key] = worker["finished"].get(key, 0) + e["units"]
+
+    open_orders = [o for o in orders if o["status"] == "In Progress"]
+    completed_today = [o["id"] for o in orders
+                       if o["status"] == "Completed" and (o["completed_at"] or "").startswith(today.isoformat())]
+    workers = []
+    for worker_id, w in plan["workers"].items():
+        done = activity.get(worker_id, {"finished": {}, "last": None})
+        last = done["last"]
+        workers.append({
+            "id": worker_id,
+            "role": w["role"],
+            "absent_today": worker_id in absent_today,
+            "absent_on_plan_date": w["absent"],
+            "working_on": (f"order {last['order_id']} {last['stage']} since {last['timestamp'][11:16]}"
+                           if last and last["event_type"] == "start" else None),
+            "finished_today": done["finished"],
+            "planned": [{"order": t["order_id"], "stage": t["stage"], "units": t["units"],
+                         "start": t["start"], "end": t["end"]} for t in w["tasks"]],
+        })
+
+    def days_late(o):
+        if not o["projected_finish"]:
+            return None
+        return max((date.fromisoformat(o["projected_finish"][:10]) - date.fromisoformat(o["completion_date"])).days, 0)
+
+    return jsonify({
+        "generated_at": now.isoformat(timespec="minutes"),
+        "today": today.isoformat(),
+        "plan_date": plan["plan_date"],
+        "working_hours": "Mon-Sat 08:00-12:00 and 13:00-16:00",
+        "counts": {
+            "orders_in_production": len(open_orders),
+            "behind_plan": sum(1 for o in open_orders if o["at_risk"]),
+            "completed_today": len(completed_today),
+            "drafts_waiting": len(drafts),
+            "absent_today": len(absent_today),
+        },
+        "orders": [{
+            "order": o["id"],
+            "customer": customer_code(o["customer_name"]),
+            "cabinet_type": o["cabinet_type"],
+            "quantity": o["quantity"],
+            "due": o["completion_date"],
+            "projected_finish": o["projected_finish"],
+            "days_late": days_late(o),
+            "state": order_state(o, today),
+            "progress_percent": o["progress"],
+            "current_stage": o["current_stage"],
+            "units_done": o["stages"],
+        } for o in open_orders],
+        "completed_today": completed_today,
+        "finished_units_today": finished_by_stage,
+        "workers": workers,
+        "alerts": [a["message"] for a in ai_alerts(orders, plan, drafts, today)],
+    })
+
+
+def sync_alerts(conn, current, stamp):
+    """Store alert conditions that are new and close the ones that ended."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        open_rows = {row["key"]: row["id"] for row in conn.execute("SELECT id, key FROM alerts WHERE resolved_at IS NULL")}
+        for alert in current:
+            if alert["key"] not in open_rows:
+                conn.execute(
+                    "INSERT INTO alerts (key, severity, kind, order_id, message, first_seen) VALUES (?, ?, ?, ?, ?, ?)",
+                    (alert["key"], alert["severity"], alert["kind"], alert["order_id"], alert["message"], stamp),
+                )
+        current_keys = {alert["key"] for alert in current}
+        for key, row_id in open_rows.items():
+            if key not in current_keys:
+                conn.execute("UPDATE alerts SET resolved_at = ? WHERE id = ?", (stamp, row_id))
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
+@app.route("/api/alerts", methods=["GET"])
+def api_alerts():
+    """Alerts that started (`new`) or ended (`resolved`) after ?since=ISO time; without since, all open ones.
+    Pass the returned `now` as the next call's since."""
+    since = request.args.get("since")
+    if since:
+        try:
+            since = datetime.fromisoformat(since).isoformat(timespec="seconds")
+        except ValueError:
+            raise ApiError("Invalid since. Use YYYY-MM-DDTHH:MM:SS.", 400) from None
+    conn = get_db()
+    now = request_now()
+    orders, plan = build_schedule(conn, now)
+    stamp = now_iso()
+    sync_alerts(conn, ai_alerts(orders, plan, load_orders(conn, statuses=("draft",)), now.date()), stamp)
+
+    columns = "id, severity, kind, order_id, message, first_seen, resolved_at"
+    rank = "CASE severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, id"
+    if since:
+        new = conn.execute(f"SELECT {columns} FROM alerts WHERE first_seen > ? ORDER BY {rank}", (since,))
+        resolved = conn.execute(f"SELECT {columns} FROM alerts WHERE resolved_at > ? ORDER BY id", (since,))
+    else:
+        new = conn.execute(f"SELECT {columns} FROM alerts WHERE resolved_at IS NULL ORDER BY {rank}")
+        resolved = []
+    return jsonify({"now": stamp, "new": [dict(r) for r in new], "resolved": [dict(r) for r in resolved]})
+
+
+@app.route("/api/orders/draft", methods=["POST"])
+def api_create_draft():
+    """A proposed order from n8n. Validated like the order form; stays a draft until the owner confirms it."""
+    payload = request.get_json(silent=True) or {}
+    clean, error = validate_order_payload(payload, date.today())
+    if error:
+        return jsonify({"error": error}), 400
+    source = str(payload.get("source") or "n8n").strip().lower()
+    if not re.fullmatch(r"[a-z0-9_-]{1,20}", source):
+        return jsonify({"error": "Source must be one short word, such as telegram."}), 400
+    conn = get_db()
+    if conn.execute("SELECT COUNT(*) FROM orders WHERE status = 'draft'").fetchone()[0] >= MAX_OPEN_DRAFTS:
+        return jsonify({"error": f"{MAX_OPEN_DRAFTS} drafts are already waiting. Confirm or reject some first."}), 409
+    cursor = conn.execute(
+        "INSERT INTO orders (customer_name, cabinet_type, color, quantity, completion_date, status, source, created_at) "
+        "VALUES (:customer_name, :cabinet_type, :color, :quantity, :completion_date, 'draft', :source, :created_at)",
+        {**clean, "source": source, "created_at": now_iso()},
+    )
+    return jsonify(load_orders(conn, statuses=("draft",), order_id=cursor.lastrowid)[0]), 201
 
 
 if __name__ == "__main__":
