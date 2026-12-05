@@ -1,0 +1,251 @@
+{
+  "id": "baRealTimeAlrt01",
+  "name": "BA 3. Real-time alerts",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/5 7-17 * * 1-6"
+            }
+          ]
+        }
+      },
+      "id": "eda77e1c-d55c-530e-8d40-edb64d0b39c0",
+      "name": "Every 5 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Remember the last poll between runs (kept only for active workflows, not manual test runs).\nconst data = $getWorkflowStaticData('global');\nreturn [{ json: { query: data.since ? '?since=' + encodeURIComponent(data.since) : '' } }];"
+      },
+      "id": "dd2fdea4-3212-5dff-b07f-ed382f6abf60",
+      "name": "Read last poll",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.FLASK_URL }}/api/alerts{{ $json.query }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "dd2acb58-8223-55fc-80a5-bb8241451192",
+      "name": "Get alerts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "baFlaskApiCred01",
+          "name": "Flask API"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $input.first().json;\nconst lines = [];\nfor (const a of r.new) lines.push(`${a.severity === 'high' ? '[!]' : '[i]'} ${a.message}`);\nfor (const a of r.resolved) lines.push(`[ok] Resolved: ${a.message}`);\nif (!lines.length) {\n  $getWorkflowStaticData('global').since = r.now;  // nothing to send\n  return [];\n}\nconst raw = 'Production alerts\\n' + lines.join('\\n');\n// Every number in the alerts (order numbers, counts, dates) must survive an AI rewrite.\nconst numbers = [...new Set(lines.join(' ').match(/\\d+/g) || [])];\nreturn [{ json: {\n  now: r.now,\n  raw: raw.slice(0, 4000),\n  numbers,\n  request: {\n    model: $env.OPENROUTER_MODEL,\n    temperature: 0,\n    max_tokens: 500,\n    messages: [\n      { role: 'system', content: 'Rewrite these production alerts as a short, clear Telegram message for the shop owner. Keep every alert, every order number, count and date exactly as written. Add nothing that is not in the alerts. Plain text, no markdown.' },\n      { role: 'user', content: raw },\n    ],\n  },\n} }];"
+      },
+      "id": "fc77edc9-4595-588b-846f-e6dd70f39ce2",
+      "name": "Format alerts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-OpenRouter-Title",
+              "value": "BA Production Monitor"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "options": {
+          "timeout": "={{ Number($env.AI_ALERT_TIMEOUT_MS || 20000) }}"
+        }
+      },
+      "id": "35ba015c-adcc-5f1a-9860-1a0468ae8df9",
+      "name": "Ask AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "baOpenRouterCrd1",
+          "name": "OpenRouter"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Alerts never depend on the AI: use the raw text unless the rewrite kept every number.\nconst p = $('Format alerts').first().json;\nconst ai = $input.first().json?.choices?.[0]?.message?.content?.trim();\nconst complete = ai && p.numbers.every((n) => new RegExp(`(^|\\\\D)${n}(\\\\D|$)`).test(ai));\nreturn [{ json: { text: complete ? ai.slice(0, 4000) : p.raw, now: p.now, used_ai: Boolean(complete) } }];"
+      },
+      "id": "648152de-1a53-5161-ad15-b0e46803657e",
+      "name": "Pick alert text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $env.TELEGRAM_CHAT_ID, text: $json.text, reply_to_message_id: $json.reply_to || undefined }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "37bfb90e-985c-534e-89f7-dc6ad5d127a9",
+      "name": "Send to Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Only advance after Telegram accepted the message, so a failed send is retried on the next poll.\n$getWorkflowStaticData('global').since = $('Pick alert text').first().json.now;\nreturn $input.all();"
+      },
+      "id": "9efb0786-ed2b-546c-9a2e-f6c8d18d3e23",
+      "name": "Save last poll",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Every 5 minutes": {
+      "main": [
+        [
+          {
+            "node": "Read last poll",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read last poll": {
+      "main": [
+        [
+          {
+            "node": "Get alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get alerts": {
+      "main": [
+        [
+          {
+            "node": "Format alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format alerts": {
+      "main": [
+        [
+          {
+            "node": "Ask AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask AI": {
+      "main": [
+        [
+          {
+            "node": "Pick alert text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick alert text": {
+      "main": [
+        [
+          {
+            "node": "Send to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to Telegram": {
+      "main": [
+        [
+          {
+            "node": "Save last poll",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false
+}

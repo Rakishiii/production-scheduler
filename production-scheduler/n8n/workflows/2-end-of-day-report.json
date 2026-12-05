@@ -1,0 +1,258 @@
+{
+  "id": "baEndOfDayRepo01",
+  "name": "BA 2. End-of-day report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 16 * * 1-6"
+            }
+          ]
+        }
+      },
+      "id": "b24a015f-9349-5759-9a5e-97c346f9c00d",
+      "name": "Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.FLASK_URL }}/api/summary/today",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "b6027863-a680-542c-bb5d-c1c8e83f8eda",
+      "name": "Get summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "baFlaskApiCred01",
+          "name": "Flask API"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Deterministic text from the summary. Used when the AI fails, and as the AI's safety net.\nfunction facts(s, title) {\n  const c = s.counts;\n  const lines = [title, `Orders in production: ${c.orders_in_production}, behind plan: ${c.behind_plan}, drafts waiting: ${c.drafts_waiting}, absent today: ${c.absent_today}`];\n  const behind = s.orders.filter((o) => o.state !== 'On track').sort((a, b) => (b.days_late ?? 999) - (a.days_late ?? 999));\n  if (behind.length) {\n    lines.push('', 'Behind plan:');\n    for (const o of behind.slice(0, 8)) lines.push(`- Order ${o.order} (${o.customer}): ${o.state}${o.days_late ? `, ${o.days_late} days late` : ''}, now at ${o.current_stage}`);\n    if (behind.length > 8) lines.push(`- and ${behind.length - 8} more`);\n  }\n  const finished = Object.entries(s.finished_units_today);\n  if (finished.length) lines.push('', 'Finished today: ' + finished.map(([stage, n]) => `${stage} ${n}`).join(', '));\n  const absent = s.workers.filter((w) => w.absent_today).map((w) => w.id);\n  if (absent.length) lines.push('', 'Absent today: ' + absent.join(', '));\n  return lines.join('\\n');\n}\n\nconst s = $input.first().json;\nconst system = \"Use ONLY the facts in the JSON data. Never invent orders, numbers, dates, names or reasons. Never suggest changing the schedule, priorities or assignments: the system computes those. Write plain text for Telegram (no markdown, no tables). Refer to orders as 'Order <number>' and customers by their code. Write the end-of-day report, under 180 words: units finished today per stage and which workers finished them; orders completed today; orders behind plan with days late (at most 5); what is planned first on plan_date (the next working day). Skip any part that has nothing to report.\";\nreturn [{ json: {\n  fallback: facts(s, \"End-of-day report\"),\n  request: {\n    model: $env.OPENROUTER_MODEL,\n    temperature: 0.2,\n    max_tokens: 700,\n    messages: [\n      { role: 'system', content: system },\n      { role: 'user', content: 'Production data (JSON):\\n' + JSON.stringify(s) },\n    ],\n  },\n} }];"
+      },
+      "id": "57cc6ed6-cdf2-594f-9353-41413e77d551",
+      "name": "Build prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-OpenRouter-Title",
+              "value": "BA Production Monitor"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "options": {
+          "timeout": "={{ Number($env.AI_TIMEOUT_MS || 30000) }}"
+        }
+      },
+      "id": "35ba015c-adcc-5f1a-9860-1a0468ae8df9",
+      "name": "Ask AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "baOpenRouterCrd1",
+          "name": "OpenRouter"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// AI text when the call worked, otherwise the deterministic fallback. Telegram allows 4096 characters.\nconst prompts = $('Build prompt').all();\nreturn $input.all().map((item, i) => {\n  const p = prompts[i].json;\n  const ai = item.json?.choices?.[0]?.message?.content?.trim();\n  const text = ai ? ai : `${p.fallback}\\n\\n(AI summary unavailable; these are the raw figures.)`;\n  return { json: { text: text.slice(0, 4000), reply_to: p.reply_to, used_ai: Boolean(ai) } };\n});"
+      },
+      "id": "d44cf777-42be-598f-ae29-08235cfdb62f",
+      "name": "Pick text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $env.TELEGRAM_CHAT_ID, text: $json.text, reply_to_message_id: $json.reply_to || undefined }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "37bfb90e-985c-534e-89f7-dc6ad5d127a9",
+      "name": "Send to Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        200
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// The production app did not answer: tell the owner without involving the AI.\nreturn [{ json: { text: 'The production app is not answering (' + ($json.error?.message || 'no response') + '). Check that the shop PC and the Flask server are running.' } }];"
+      },
+      "id": "dc7706b1-2d5f-5200-b229-ba4d774ad66c",
+      "name": "App down message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $env.TELEGRAM_CHAT_ID, text: $json.text, reply_to_message_id: $json.reply_to || undefined }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "fc23c8e3-3901-5e09-b102-928a55d57db7",
+      "name": "Send app down",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        420
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    }
+  ],
+  "connections": {
+    "Schedule": {
+      "main": [
+        [
+          {
+            "node": "Get summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get summary": {
+      "main": [
+        [
+          {
+            "node": "Build prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "App down message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build prompt": {
+      "main": [
+        [
+          {
+            "node": "Ask AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask AI": {
+      "main": [
+        [
+          {
+            "node": "Pick text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick text": {
+      "main": [
+        [
+          {
+            "node": "Send to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "App down message": {
+      "main": [
+        [
+          {
+            "node": "Send app down",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false
+}
