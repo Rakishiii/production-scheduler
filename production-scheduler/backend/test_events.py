@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 
 import app as app_module
-from app import EventError, PROCESS_NAMES, connect_db, load_orders, record_event, validate_order_payload
+from app import ApiError, PROCESS_NAMES, connect_db, load_orders, record_event, validate_order_payload
 from migrate_json import legacy_stage_units, migrate
 
 TODAY = date(2026, 3, 2)
@@ -40,7 +40,12 @@ def add_order(conn, quantity=5, status="active"):
     ).lastrowid
 
 
-def finish(conn, order_id, stage, units, worker="C1"):
+STAGE_WORKER = {"CNC Cutting": "MO1", "CNC Edging": "MO2", "CNC Routing": "MO3",
+                "Assembly": "C1", "Quality Assurance": "C2", "Packing": "NSH1"}
+
+
+def finish(conn, order_id, stage, units, worker=None):
+    worker = worker or STAGE_WORKER.get(stage, "C1")
     return record_event(conn, order_id, stage, worker, "finish", units, "2026-03-02T10:00:00")
 
 
@@ -121,44 +126,46 @@ def test_completed_when_packing_reaches_quantity(conn):
 def test_stage_cannot_exceed_previous_stage(conn):
     order_id = add_order(conn, quantity=5)
     finish(conn, order_id, "CNC Cutting", 2)
-    with pytest.raises(EventError, match="Only 2 unit"):
+    with pytest.raises(ApiError, match="Only 2 unit"):
         finish(conn, order_id, "CNC Edging", 3)
-    with pytest.raises(EventError, match="Only 0 unit"):
+    with pytest.raises(ApiError, match="Only 0 unit"):
         finish(conn, order_id, "Assembly", 1)
 
 
 def test_first_stage_cannot_exceed_quantity(conn):
     order_id = add_order(conn, quantity=5)
     finish(conn, order_id, "CNC Cutting", 4)
-    with pytest.raises(EventError, match="Only 1 unit"):
+    with pytest.raises(ApiError, match="Only 1 unit"):
         finish(conn, order_id, "CNC Cutting", 2)
 
 
 @pytest.mark.parametrize("units", [0, -1, "abc", "1.5"])
 def test_finish_requires_positive_whole_units(conn, units):
     order_id = add_order(conn)
-    with pytest.raises(EventError) as exc:
+    with pytest.raises(ApiError) as exc:
         finish(conn, order_id, "CNC Cutting", units)
     assert exc.value.status == 400
 
 
 def test_start_needs_units_ready(conn):
     order_id = add_order(conn)
-    with pytest.raises(EventError, match="No units are ready for CNC Edging"):
+    with pytest.raises(ApiError, match="No units are ready for CNC Edging"):
         record_event(conn, order_id, "CNC Edging", "MO2", "start")
     assert record_event(conn, order_id, "CNC Cutting", "MO1", "start") > 0
 
 
 def test_rejects_unknown_worker_stage_and_inactive_order(conn):
     order_id = add_order(conn)
-    with pytest.raises(EventError, match="Unknown worker"):
+    with pytest.raises(ApiError, match="Unknown worker"):
         record_event(conn, order_id, "CNC Cutting", "ZZ9", "finish", 1)
-    with pytest.raises(EventError, match="Unknown worker"):
+    with pytest.raises(ApiError, match="Unknown worker"):
         record_event(conn, order_id, "CNC Cutting", "SYSTEM", "finish", 1)
-    with pytest.raises(EventError, match="Invalid stage"):
+    with pytest.raises(ApiError, match="done by a Machine Operator"):
+        record_event(conn, order_id, "CNC Cutting", "C1", "finish", 1)
+    with pytest.raises(ApiError, match="Invalid stage"):
         record_event(conn, order_id, "Painting", "C1", "finish", 1)
     draft_id = add_order(conn, status="draft")
-    with pytest.raises(EventError, match="not active"):
+    with pytest.raises(ApiError, match="not active"):
         finish(conn, draft_id, "CNC Cutting", 1)
 
 
@@ -171,7 +178,7 @@ def test_concurrent_finishes_never_exceed_quantity(db_path, conn):
         try:
             finish(own, order_id, "CNC Cutting", 1)
             results.append("ok")
-        except EventError:
+        except ApiError:
             results.append("rejected")
         finally:
             own.close()

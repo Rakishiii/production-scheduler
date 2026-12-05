@@ -5,10 +5,13 @@ People record facts (orders, absences, work events). Everything else is derived 
 
 import os
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time
 
 from flask import Flask, g, jsonify, request
 from flask_cors import CORS
+
+import scheduler
+from scheduler import PROCESS_NAMES, STAGE_HOURS, STAGE_ROLE
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FRONTEND_DIR = os.path.join(BASE_DIR, "..", "frontend")
@@ -17,17 +20,6 @@ app = Flask(__name__, static_folder=FRONTEND_DIR, static_url_path="")
 app.config["DB_PATH"] = os.environ.get("DB_PATH", os.path.join(BASE_DIR, "production.db"))
 CORS(app)
 
-# Standard hours per cabinet for each stage, in process order. Single source for
-# progress weighting and scheduling.
-STAGE_HOURS = {
-    "CNC Cutting": 1.5,
-    "CNC Edging": 1.5,
-    "CNC Routing": 1.5,
-    "Assembly": 4,
-    "Quality Assurance": 0.5,
-    "Packing": 1,
-}
-PROCESS_NAMES = list(STAGE_HOURS)
 TOTAL_STAGE_HOURS = sum(STAGE_HOURS.values())
 MIN_LEAD_DAYS = 7
 MIN_QUANTITY, MAX_QUANTITY = 3, 50
@@ -219,7 +211,7 @@ def load_orders(conn, statuses=("active",), order_id=None):
 # Facts: work events
 # ---------------------------------------------------------------------------
 
-class EventError(Exception):
+class ApiError(Exception):
     def __init__(self, message, status=409):
         super().__init__(message)
         self.status = status
@@ -229,21 +221,21 @@ def parse_whole_number(value, label):
     try:
         return int(str(value).strip())
     except ValueError:
-        raise EventError(f"{label} must be a whole number.", 400) from None
+        raise ApiError(f"{label} must be a whole number.", 400) from None
 
 
 def record_event(conn, order_id, stage, worker_id, event_type, units=0, timestamp=None):
     """Validate and store one start/finish event atomically. Returns the event id."""
     if stage not in STAGE_HOURS:
-        raise EventError("Invalid stage.", 400)
+        raise ApiError("Invalid stage.", 400)
     if event_type not in ("start", "finish"):
-        raise EventError("event_type must be 'start' or 'finish'.", 400)
+        raise ApiError("event_type must be 'start' or 'finish'.", 400)
     order_id = parse_whole_number(order_id, "order_id")
     worker_id = str(worker_id or "").strip().upper()
     if event_type == "finish":
         units = parse_whole_number(units, "Units")
         if units < 1:
-            raise EventError("Units must be at least 1.", 400)
+            raise ApiError("Units must be at least 1.", 400)
     else:
         units = 0
 
@@ -253,17 +245,20 @@ def record_event(conn, order_id, stage, worker_id, event_type, units=0, timestam
     try:
         order = conn.execute("SELECT quantity, status FROM orders WHERE id = ?", (order_id,)).fetchone()
         if order is None:
-            raise EventError("Order not found.", 404)
+            raise ApiError("Order not found.", 404)
         if order["status"] != "active":
-            raise EventError("Order is not active.")
-        if not conn.execute("SELECT 1 FROM workers WHERE id = ? AND active = 1", (worker_id,)).fetchone():
-            raise EventError("Unknown worker.", 400)
+            raise ApiError("Order is not active.")
+        worker = conn.execute("SELECT role FROM workers WHERE id = ? AND active = 1", (worker_id,)).fetchone()
+        if worker is None:
+            raise ApiError("Unknown worker.", 400)
+        if worker["role"] != STAGE_ROLE[stage]:
+            raise ApiError(f"{stage} is done by a {STAGE_ROLE[stage]}, not a {worker['role']}.", 400)
 
         available = available_units(order["quantity"], stage_totals(conn, order_id), stage)
         if event_type == "finish" and units > available:
-            raise EventError(f"Only {available} unit(s) of {stage} can be finished now.")
+            raise ApiError(f"Only {available} unit(s) of {stage} can be finished now.")
         if event_type == "start" and available <= 0:
-            raise EventError(f"No units are ready for {stage}.")
+            raise ApiError(f"No units are ready for {stage}.")
 
         cursor = conn.execute(
             "INSERT INTO work_events (order_id, stage, worker_id, event_type, units, timestamp) "
@@ -283,20 +278,20 @@ def delete_event(conn, event_id):
     try:
         event = conn.execute("SELECT order_id FROM work_events WHERE id = ?", (event_id,)).fetchone()
         if event is None:
-            raise EventError("Event not found.", 404)
+            raise ApiError("Event not found.", 404)
         conn.execute("DELETE FROM work_events WHERE id = ?", (event_id,))
         done = stage_totals(conn, event["order_id"])
         if any(done.get(later, 0) > done.get(earlier, 0)
                for earlier, later in zip(PROCESS_NAMES, PROCESS_NAMES[1:])):
-            raise EventError("A later stage already used these units. Delete that entry first.")
+            raise ApiError("A later stage already used these units. Delete that entry first.")
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")
         raise
 
 
-@app.errorhandler(EventError)
-def handle_event_error(error):
+@app.errorhandler(ApiError)
+def handle_api_error(error):
     return jsonify({"error": str(error)}), error.status
 
 
@@ -331,245 +326,6 @@ def validate_order_payload(payload, today):
 
 
 # ---------------------------------------------------------------------------
-# Legacy scheduler (replaced in phase 2)
-# ---------------------------------------------------------------------------
-
-def build_absence_index(attendance_records):
-    """Build date -> set(resource_id) index for absent resources."""
-    absence = {}
-    for record in attendance_records or []:
-        date_str = str(record.get("date", "")).strip()
-        resource = str(record.get("resource", "")).strip().upper()
-        if not date_str or not resource:
-            continue
-        absence.setdefault(date_str, set()).add(resource)
-    return absence
-
-
-def is_absent_on(absence_index, resource_id, on_date):
-    """Check if a resource is absent on the given date."""
-    date_key = on_date.strftime("%Y-%m-%d")
-    return resource_id in absence_index.get(date_key, set())
-
-
-def next_available_day(resource_id, start_date, absence_index):
-    """Move forward until a non-absence day for this resource."""
-    day = start_date
-    while is_absent_on(absence_index, resource_id, day):
-        day = day + timedelta(days=1)
-    return day
-
-
-def has_absence_during_stage(resource_id, start_date, days_needed, absence_index):
-    """Check whether resource is absent on any day in the stage window."""
-    span = max(1, int(days_needed))
-    for offset in range(span):
-        day = start_date + timedelta(days=offset)
-        if is_absent_on(absence_index, resource_id, day):
-            return True
-    return False
-
-
-def apply_priority_settings(order, today):
-    """Update priority and machine allocation based on due date and completion state."""
-    end = datetime.strptime(order["completion_date"], "%Y-%m-%d").date()
-    if order["status"] == "Completed":
-        order["priority"] = "LOW"
-        order["machines"] = 0
-        return
-
-    days_remaining = (end - today).days
-    if days_remaining <= 7:
-        order["priority"] = "HIGH"
-        order["machines"] = 6
-    elif days_remaining <= 21:
-        order["priority"] = "MEDIUM"
-        order["machines"] = 3
-    else:
-        order["priority"] = "LOW"
-        order["machines"] = 1
-
-
-def calculate_machine_schedule(orders, attendance_records=None):
-    """Calculate resource allocation (workers and machines) for each order."""
-    absence_index = build_absence_index(attendance_records or [])
-
-    # Resource pools initialized as available today.
-    machines = {
-        "MO1": {"name": "MO1 CNC Cutting", "process": "CNC Cutting", "available_until": datetime.now().date()},
-        "MO2": {"name": "MO2 CNC Edging", "process": "CNC Edging", "available_until": datetime.now().date()},
-        "MO3": {"name": "MO3 CNC Routing", "process": "CNC Routing", "available_until": datetime.now().date()}
-    }
-
-    workers = {
-        # Dedicated machine operators.
-        "MO1": {"name": "MO1", "type": "MO1 Operator", "available_until": datetime.now().date()},
-        "MO2": {"name": "MO2", "type": "MO2 Operator", "available_until": datetime.now().date()},
-        "MO3": {"name": "MO3", "type": "MO3 Operator", "available_until": datetime.now().date()},
-        # Carpenters.
-        "C1": {"name": "C1", "type": "Carpenter", "available_until": datetime.now().date()},
-        "C2": {"name": "C2", "type": "Carpenter", "available_until": datetime.now().date()},
-        "C3": {"name": "C3", "type": "Carpenter", "available_until": datetime.now().date()},
-        "C4": {"name": "C4", "type": "Carpenter", "available_until": datetime.now().date()},
-        "C5": {"name": "C5", "type": "Carpenter", "available_until": datetime.now().date()},
-        "C6": {"name": "C6", "type": "Carpenter", "available_until": datetime.now().date()},
-        # Non-skilled helpers.
-        "NSH1": {"name": "NSH1", "type": "Helper", "available_until": datetime.now().date()},
-        "NSH2": {"name": "NSH2", "type": "Helper", "available_until": datetime.now().date()},
-        "NSH3": {"name": "NSH3", "type": "Helper", "available_until": datetime.now().date()},
-        "NSH4": {"name": "NSH4", "type": "Helper", "available_until": datetime.now().date()},
-        "NSH5": {"name": "NSH5", "type": "Helper", "available_until": datetime.now().date()},
-        "NSH6": {"name": "NSH6", "type": "Helper", "available_until": datetime.now().date()},
-        "NSH7": {"name": "NSH7", "type": "Helper", "available_until": datetime.now().date()},
-        "NSH8": {"name": "NSH8", "type": "Helper", "available_until": datetime.now().date()},
-    }
-
-    # Process template: machine binding, labor type, and per-cabinet hours.
-    processes = [
-        {"name": "CNC Cutting", "machine": "MO1", "worker_type": "MO1 Operator"},
-        {"name": "CNC Edging", "machine": "MO2", "worker_type": "MO2 Operator"},
-        {"name": "CNC Routing", "machine": "MO3", "worker_type": "MO3 Operator"},
-        {"name": "Assembly", "machine": None, "worker_type": "Carpenter"},
-        {"name": "Quality Assurance", "machine": None, "worker_type": "Carpenter"},
-        {"name": "Packing", "machine": None, "worker_type": "Helper"}
-    ]
-
-    work_hours_per_day = 7
-
-    # Dispatch rule: priority first, then earliest due date.
-    sorted_orders = sorted(orders, key=lambda x: (
-        {"HIGH": 0, "MEDIUM": 1, "LOW": 2}.get(x.get("priority", "LOW"), 2),
-        x.get("completion_date", "")
-    ))
-
-    schedule = {}
-    assignments = []
-
-    def find_worker_start(worker_id, earliest_start, machine_id, days_needed):
-        """Return the earliest valid start for a worker, honoring machine lock and absences."""
-        worker = workers[worker_id]
-        candidate_start = max(earliest_start, worker["available_until"])
-        if machine_id:
-            machine = machines[machine_id]
-            candidate_start = max(candidate_start, machine["available_until"])
-        candidate_start = next_available_day(worker_id, candidate_start, absence_index)
-        while has_absence_during_stage(worker_id, candidate_start, days_needed, absence_index):
-            candidate_start = next_available_day(
-                worker_id,
-                candidate_start + timedelta(days=1),
-                absence_index
-            )
-        return candidate_start
-
-    for order in sorted_orders:
-        order_id = order["id"]
-        order_name = f"O-{order_id}"
-        quantity = order.get("quantity", 1)
-        order_start = datetime.strptime(order["start_date"], "%Y-%m-%d").date()
-
-        order_schedule = {}
-
-        # Enforce fixed process sequence for each order.
-        for process in processes:
-            process_name = process["name"]
-            machine_id = process["machine"]
-            worker_type = process["worker_type"]
-            hours_needed = STAGE_HOURS[process_name] * quantity
-            days_needed = max(1, int(hours_needed / work_hours_per_day))
-
-            available_workers = []
-            if process_name == "Assembly":
-                # Assembly needs a team: 2 carpenters + 1 helper (duration unchanged).
-                role_requirements = [("Carpenter", 2), ("Helper", 1)]
-                selected_workers = []
-                team_start = order_start
-
-                for role_name, required_count in role_requirements:
-                    role_candidates = []
-                    for worker_id, worker in workers.items():
-                        if worker["type"] != role_name or worker_id in selected_workers:
-                            continue
-                        candidate_start = find_worker_start(worker_id, order_start, None, days_needed)
-                        role_candidates.append((candidate_start, worker_id))
-
-                    role_candidates.sort(key=lambda item: (item[0], item[1]))
-                    chosen = role_candidates[:required_count]
-                    if len(chosen) < required_count:
-                        selected_workers = []
-                        break
-
-                    selected_workers.extend(worker_id for _, worker_id in chosen)
-                    latest_role_start = max(start_date for start_date, _ in chosen)
-                    if latest_role_start > team_start:
-                        team_start = latest_role_start
-
-                if not selected_workers:
-                    continue
-
-                # Align the team start so every selected worker is available for the full stage span.
-                while True:
-                    adjusted = False
-                    for worker_id in selected_workers:
-                        candidate_start = find_worker_start(worker_id, team_start, None, days_needed)
-                        if candidate_start > team_start:
-                            team_start = candidate_start
-                            adjusted = True
-                    if not adjusted:
-                        break
-
-                available_workers = selected_workers
-                start_date = team_start
-            else:
-                # Select the earliest-available worker for the required role.
-                available_worker = None
-                best_start_date = None
-                for worker_id, worker in workers.items():
-                    if worker["type"] == worker_type:
-                        if machine_id and worker_id != machine_id:
-                            continue
-
-                        candidate_start = find_worker_start(worker_id, order_start, machine_id, days_needed)
-                        if best_start_date is None or candidate_start < best_start_date:
-                            best_start_date = candidate_start
-                            available_worker = worker_id
-
-                if available_worker is None:
-                    continue
-
-                available_workers = [available_worker]
-                start_date = best_start_date
-
-            end_date = start_date + timedelta(days=days_needed)
-
-            # Store stage dates for schedule visualization.
-            order_schedule[process_name] = {
-                "start": start_date.strftime("%Y-%m-%d"),
-                "end": end_date.strftime("%Y-%m-%d"),
-                "days": days_needed,
-                "worker": ", ".join(available_workers),
-                "machine": machine_id if machine_id else "N/A"
-            }
-
-            # Store flattened rows for frontend assignment table.
-            assignments.append({
-                "order": order_name,
-                "process": process_name,
-                "worker": ", ".join(available_workers),
-                "machine": machine_id if machine_id else "N/A"
-            })
-
-            # Reserve resources until this stage completes.
-            for worker_id in available_workers:
-                workers[worker_id]["available_until"] = end_date
-            if machine_id:
-                machines[machine_id]["available_until"] = end_date
-
-        schedule[str(order_id)] = order_schedule
-
-    return {"schedule": schedule, "assignments": assignments}
-
-
-# ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
 
@@ -578,31 +334,65 @@ def index():
     return app.send_static_file("index.html")
 
 
+def request_now():
+    """Reference time: ?now=ISO datetime, ?date=YYYY-MM-DD (08:00 that day), else the clock."""
+    try:
+        if request.args.get("now"):
+            return datetime.fromisoformat(request.args["now"])
+        if request.args.get("date"):
+            return datetime.combine(date.fromisoformat(request.args["date"]), time(8))
+    except ValueError:
+        raise ApiError("Invalid date. Use YYYY-MM-DD or YYYY-MM-DDTHH:MM.", 400) from None
+    return datetime.now()
+
+
+def build_schedule(conn, now):
+    """Orders with plan fields merged in, plus the full plan."""
+    orders = load_orders(conn)
+    open_orders = [o for o in orders if o["status"] == "In Progress"]
+    workers = [dict(row) for row in conn.execute("SELECT id, role FROM workers WHERE active = 1 ORDER BY rowid")]
+    absences = {(row["worker_id"], row["date"]) for row in conn.execute("SELECT worker_id, date FROM attendance")}
+    plan = scheduler.plan(
+        [{"id": o["id"], "quantity": o["quantity"], "completion_date": o["completion_date"], "done": o["stages"]}
+         for o in open_orders],
+        workers, absences, now,
+    )
+    for order in orders:
+        order_plan = plan["orders"].get(order["id"])
+        if order_plan is None:  # completed
+            order.update(projected_finish=order["completed_at"], at_risk=False, slack_days=None,
+                         priority="LOW", schedule={})
+        else:
+            order.update(projected_finish=order_plan["projected_finish"], at_risk=order_plan["at_risk"],
+                         slack_days=order_plan["slack_days"], priority=order_plan["priority"],
+                         schedule=order_plan["stages"])
+    orders.sort(key=lambda o: (o["completion_date"], o["id"]))
+    return orders, plan
+
+
 @app.route("/orders", methods=["GET"])
 def get_orders():
-    """Active and completed orders with derived progress, sorted by due date."""
-    date_override = request.args.get("date")
-    if date_override:
-        try:
-            today = date.fromisoformat(date_override)
-        except ValueError:
-            return jsonify({"error": "Invalid date override format. Use YYYY-MM-DD."}), 400
-    else:
-        today = date.today()
-
-    conn = get_db()
-    orders = load_orders(conn)
+    """Orders with derived progress and plan, sorted by due date."""
+    orders, _plan = build_schedule(get_db(), request_now())
+    # machine_schedule/assignments keep the shape the current order screen renders.
+    machine_schedule, assignments = {}, []
     for order in orders:
-        apply_priority_settings(order, today)
-    orders.sort(key=lambda o: o["completion_date"])
+        machine_schedule[str(order["id"])] = {
+            stage: {"start": w["start"], "end": w["end"], "worker": ", ".join(w["workers"]), "machine": "N/A"}
+            for stage, w in order["schedule"].items()
+        }
+        assignments += [
+            {"order": f"O-{order['id']}", "process": stage, "worker": ", ".join(w["workers"]), "machine": "N/A"}
+            for stage, w in order["schedule"].items()
+        ]
+    return jsonify({"orders": orders, "machine_schedule": machine_schedule, "assignments": assignments})
 
-    attendance = [dict(row) for row in conn.execute("SELECT date, worker_id AS resource FROM attendance")]
-    result = calculate_machine_schedule([o for o in orders if o["status"] != "Completed"], attendance)
-    return jsonify({
-        "orders": orders,
-        "machine_schedule": result["schedule"],
-        "assignments": result["assignments"],
-    })
+
+@app.route("/schedule", methods=["GET"])
+def get_schedule():
+    """Full plan: per-worker tasks for the plan day, per-order projections, unassigned work."""
+    _orders, plan = build_schedule(get_db(), request_now())
+    return jsonify(plan)
 
 
 @app.route("/orders", methods=["POST"])

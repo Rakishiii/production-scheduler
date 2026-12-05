@@ -76,21 +76,6 @@ const attendanceReasonInput = document.getElementById("attendanceReason");
 const attendanceTable = document.getElementById("attendanceTable");
 const machineUtilizationSection = document.getElementById("machineUtilizationSection");
 const machineUtilizationList = document.getElementById("machineUtilizationList");
-const WORKDAY_START_MINUTES = 8 * 60; // 08:00
-const WORKDAY_LUNCH_START_MINUTES = 12 * 60; // 12:00
-const WORKDAY_LUNCH_END_MINUTES = 13 * 60; // 13:00
-const WORKDAY_END_MINUTES = 16 * 60; // 16:00
-const WORKDAY_MORNING_MINUTES = WORKDAY_LUNCH_START_MINUTES - WORKDAY_START_MINUTES; // 4 hours
-const WORKDAY_AFTERNOON_MINUTES = WORKDAY_END_MINUTES - WORKDAY_LUNCH_END_MINUTES; // 3 hours
-const WORKDAY_MINUTES = WORKDAY_MORNING_MINUTES + WORKDAY_AFTERNOON_MINUTES; // 7 productive hours
-const PROCESS_HOURS_PER_CABINET = {
-  "CNC Cutting": 1.5,
-  "CNC Edging": 1.5,
-  "CNC Routing": 1.5,
-  Assembly: 4,
-  "Quality Assurance": 0.5,
-  Packing: 1,
-};
 
 function parseDate(value) {
   if (!value) {
@@ -139,170 +124,17 @@ function formatDateForDisplay(dateString) {
   return dateString || "N/A";
 }
 
-function formatWorkMinute(workMinuteOffset) {
-  const safeOffset = Math.max(0, Math.round(workMinuteOffset));
-  const day = Math.floor(safeOffset / WORKDAY_MINUTES) + 1;
-  const minuteInDay = safeOffset % WORKDAY_MINUTES;
-  const clockMinute =
-    minuteInDay < WORKDAY_MORNING_MINUTES
-      ? WORKDAY_START_MINUTES + minuteInDay
-      : WORKDAY_LUNCH_END_MINUTES + (minuteInDay - WORKDAY_MORNING_MINUTES);
-  const clock = formatClock(clockMinute);
-  return { day, clock, label: `D${day} ${clock}` };
-}
-
-function normalizeToWorkDateTime(dateTime) {
-  const value = new Date(dateTime.getTime());
-  while (true) {
-    const minuteOfDay = value.getHours() * 60 + value.getMinutes();
-    if (minuteOfDay < WORKDAY_START_MINUTES) {
-      value.setHours(8, 0, 0, 0);
-      return value;
-    }
-    if (minuteOfDay >= WORKDAY_LUNCH_START_MINUTES && minuteOfDay < WORKDAY_LUNCH_END_MINUTES) {
-      value.setHours(13, 0, 0, 0);
-      return value;
-    }
-    if (minuteOfDay >= WORKDAY_END_MINUTES) {
-      value.setDate(value.getDate() + 1);
-      value.setHours(8, 0, 0, 0);
-      continue;
-    }
-    return value;
-  }
-}
-
-function addWorkingMinutes(startDateTime, minutesToAdd) {
-  let current = normalizeToWorkDateTime(startDateTime);
-  let remaining = Math.max(1, Math.round(Number(minutesToAdd) || 0));
-
-  while (remaining > 0) {
-    current = normalizeToWorkDateTime(current);
-    const minuteOfDay = current.getHours() * 60 + current.getMinutes();
-    const segmentEnd = minuteOfDay < WORKDAY_LUNCH_START_MINUTES
-      ? WORKDAY_LUNCH_START_MINUTES
-      : WORKDAY_END_MINUTES;
-    const available = Math.max(0, segmentEnd - minuteOfDay);
-    if (available <= 0) {
-      current = normalizeToWorkDateTime(new Date(current.getTime() + 60000));
-      continue;
-    }
-
-    const consumed = Math.min(remaining, available);
-    current = new Date(current.getTime() + consumed * 60000);
-    remaining -= consumed;
-  }
-
-  return current;
-}
-
-function getProcessSortIndex(processName) {
-  const idx = PROCESS_FLOW.findIndex((process) => process.name === processName);
-  return idx >= 0 ? idx : PROCESS_FLOW.length;
-}
-
-function getPrimaryResourceKey(assignment) {
-  const machine = String(assignment?.machine || "").trim().toUpperCase();
-  if (machine && machine !== "N/A") {
-    return machine;
-  }
-
-  const worker = String(assignment?.worker || "").trim();
-  if (!worker) {
-    return "UNASSIGNED";
-  }
-  const first = worker.split(",")[0].trim();
-  return first || worker;
-}
-
-function buildGlobalProcessTimeMap(focusOrderId = null) {
-  const normalizedFocusOrderId = Number(focusOrderId);
-  const hasFocusOrder = Number.isFinite(normalizedFocusOrderId);
-  const tasks = [];
-
-  globalAssignments.forEach((assignment) => {
-    const orderToken = String(assignment?.order || "");
-    const orderId = Number(orderToken.replace(/^O-/, ""));
-    if (!Number.isFinite(orderId)) {
-      return;
-    }
-
-    const order = findOrderById(globalOrders, orderId);
-    if (!order) {
-      return;
-    }
-    const isFocusOrder = hasFocusOrder && orderId === normalizedFocusOrderId;
-    if (!isFocusOrder && isCompleted(order)) {
-      return;
-    }
-
-    const processName = String(assignment?.process || "").trim();
-    if (!processName) {
-      return;
-    }
-
-    const startDate = parseDate(order.start_date);
-    if (!startDate) {
-      return;
-    }
-    startDate.setHours(8, 0, 0, 0);
-
-    const qty = Math.max(1, Number(order.quantity) || 1);
-    const hoursPerCabinet = PROCESS_HOURS_PER_CABINET[processName] || 1;
-    const baseDurationMinutes = Math.max(1, Math.round(hoursPerCabinet * qty * 60));
-
-    const stageProgress = getProcessProgressPercent(order, processName);
-    if (!isFocusOrder && stageProgress >= 100) {
-      return;
-    }
-
-    let remainingFraction = 1;
-    if (!isFocusOrder && stageProgress > 0) {
-      remainingFraction = Math.max(0.01, 1 - (stageProgress / 100));
-    }
-
-    const durationMinutes = Math.max(1, Math.round(baseDurationMinutes * remainingFraction));
-
-    tasks.push({
-      orderId,
-      processName,
-      resourceKey: getPrimaryResourceKey(assignment),
-      startDate,
-      durationMinutes,
-      sortIndex: getProcessSortIndex(processName),
-    });
-  });
-
-  tasks.sort((a, b) => (
-    a.startDate - b.startDate
-    || a.sortIndex - b.sortIndex
-    || a.orderId - b.orderId
-  ));
-
-  const availabilityByResource = new Map();
-  const availabilityByOrder = new Map();
+// Stage start/end times come from the backend scheduler (the only scheduler).
+function buildGlobalProcessTimeMap() {
   const processTimeMap = new Map();
-
-  tasks.forEach((task) => {
-    let start = normalizeToWorkDateTime(task.startDate);
-    const resourceAvailability = availabilityByResource.get(task.resourceKey);
-    if (resourceAvailability && resourceAvailability > start) {
-      start = normalizeToWorkDateTime(new Date(resourceAvailability.getTime()));
-    }
-    const orderAvailability = availabilityByOrder.get(task.orderId);
-    if (orderAvailability && orderAvailability > start) {
-      start = normalizeToWorkDateTime(new Date(orderAvailability.getTime()));
-    }
-
-    const end = addWorkingMinutes(start, task.durationMinutes);
-    availabilityByResource.set(task.resourceKey, new Date(end.getTime()));
-    availabilityByOrder.set(task.orderId, new Date(end.getTime()));
-    processTimeMap.set(`${task.orderId}|${task.processName}`, {
-      start,
-      end,
+  Object.entries(globalMachineSchedule || {}).forEach(([orderId, stages]) => {
+    Object.entries(stages || {}).forEach(([processName, window]) => {
+      processTimeMap.set(`${orderId}|${processName}`, {
+        start: new Date(window.start),
+        end: new Date(window.end),
+      });
     });
   });
-
   return processTimeMap;
 }
 
@@ -1500,7 +1332,7 @@ function openProjectView(orderId, options = {}) {
   const orderEndDate = parseDate(order.completion_date) || orderStartDate;
   const msPerDay = 1000 * 60 * 60 * 24;
   const scheduleByProcess = globalMachineSchedule?.[String(orderId)] || {};
-  const globalProcessTimeMap = buildGlobalProcessTimeMap(orderId);
+  const globalProcessTimeMap = buildGlobalProcessTimeMap();
 
   const orderGlobalStartDates = PROCESS_FLOW.map((process) => {
     const timing = globalProcessTimeMap.get(`${order.id}|${process.name}`);
@@ -1556,18 +1388,6 @@ function openProjectView(orderId, options = {}) {
   ).join("");
   timelineWeekLabels.innerHTML = `<div style="display: grid; grid-template-columns: repeat(${totalDays}, 1fr); width: 100%; gap: 0;">${dayLabels}</div>`;
 
-  const totalWorkMinutes = totalDays * WORKDAY_MINUTES;
-  let allocatedMinutes = 0;
-  const processDurations = PROCESS_FLOW.map((process, idx) => {
-    if (idx === PROCESS_FLOW.length - 1) {
-      return Math.max(0, totalWorkMinutes - allocatedMinutes);
-    }
-    const minutes = Math.round((totalWorkMinutes * process.ratio) / 100);
-    allocatedMinutes += minutes;
-    return minutes;
-  });
-
-  let cumulativePercent = 0;
   const productionRows = PROCESS_FLOW
     .map((step) => {
       const scheduledWindow = getScheduledDayWindow(step.name);
@@ -1583,14 +1403,6 @@ function openProjectView(orderId, options = {}) {
             ((scheduledWindow.endOffset - scheduledWindow.startOffset) / totalDays) * 100
           )
         );
-      } else {
-        offsetPercent = Math.min(100, cumulativePercent);
-        widthPercent = step.ratio;
-        if (step === PROCESS_FLOW[PROCESS_FLOW.length - 1]) {
-          widthPercent = Math.max(0, 100 - cumulativePercent);
-        }
-        widthPercent = Math.min(100 - offsetPercent, widthPercent);
-        cumulativePercent += widthPercent;
       }
 
       return `
@@ -1638,32 +1450,16 @@ function openProjectView(orderId, options = {}) {
     return { status: "Pending", color: "#FFCF71", textColor: "#7B542F" };
   };
 
-  let scheduleCursor = 0;
   const assignmentRows = orderAssignments
-    .map((assignment, index) => {
+    .map((assignment) => {
       const statusInfo = getProcessStatus(assignment.process);
-      const durationMinutes = processDurations[index] || 0;
-      const scheduledWindow = getScheduledDayWindow(assignment.process);
       const processKey = `${order.id}|${assignment.process}`;
       const globalTiming = globalProcessTimeMap.get(processKey);
 
-      let startInfo;
-      let endInfo;
-      if (globalTiming?.start && globalTiming?.end) {
-        startInfo = formatProjectDateTimeLabel(timelineAnchorIso, globalTiming.start);
-        endInfo = formatProjectDateTimeLabel(timelineAnchorIso, globalTiming.end);
-      } else {
-        let processStartOffset = scheduleCursor;
-        if (scheduledWindow) {
-          processStartOffset = scheduledWindow.startOffset * WORKDAY_MINUTES;
-        } else {
-          scheduleCursor += durationMinutes;
-        }
-
-        startInfo = formatWorkMinute(processStartOffset);
-        endInfo = formatWorkMinute(processStartOffset + durationMinutes);
-        scheduleCursor = Math.max(scheduleCursor, processStartOffset + durationMinutes);
-      }
+      // Stages with no remaining work have no planned window.
+      const none = { label: "—" };
+      const startInfo = globalTiming ? formatProjectDateTimeLabel(timelineAnchorIso, globalTiming.start) : none;
+      const endInfo = globalTiming ? formatProjectDateTimeLabel(timelineAnchorIso, globalTiming.end) : none;
       const unitsDone = Number(order?.stages?.[assignment.process]) || 0;
 
       return `
@@ -1671,7 +1467,7 @@ function openProjectView(orderId, options = {}) {
           <td class="p-2" style="color: #7B542F; border: 1px solid #FFCF71;">${assignment.process}</td>
           <td class="p-2" style="color: #7B542F; border: 1px solid #FFCF71;">${startInfo.label}</td>
           <td class="p-2" style="color: #7B542F; border: 1px solid #FFCF71;">${endInfo.label}</td>
-          <td class="p-2" style="color: #7B542F; border: 1px solid #FFCF71;">${formatAssignedResource(assignment)}</td>
+          <td class="p-2" style="color: #7B542F; border: 1px solid #FFCF71;">${globalTiming ? formatAssignedResource(assignment) : "—"}</td>
           <td class="p-2 text-center" style="border: 1px solid #FFCF71;">
             <span
               class="inline-block px-2 py-1 rounded text-xs font-semibold"
