@@ -3,1257 +3,282 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Production Scheduler</title>
+    <title>Production</title>
     <link rel="icon" type="image/png" href="ba__1_-removebg-preview.png" />
-    <link rel="shortcut icon" type="image/png" href="ba__1_-removebg-preview.png" />
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="theme.css" />
     <style>
-      .gantt-bar {
-        height: 28px;
-        background: linear-gradient(90deg, #B6771D, #7B542F);
-        border-radius: 6px;
-        position: relative;
-        overflow: hidden;
-      }
-      .gantt-bar.priority {
-        background: linear-gradient(90deg, #FF9D00, #B6771D);
-      }
-      .gantt-bar-text {
-        font-size: 12px;
-        color: white;
-        padding: 4px 8px;
-        font-weight: 600;
-      }
-      .gantt-container {
-        display: flex;
-        gap: 8px;
-        align-items: center;
-      }
-      .timeline-grid {
-        background-image: linear-gradient(
-          to right,
-          rgba(148, 163, 184, 0.2) 1px,
-          transparent 1px
-        );
-        background-size: calc(100% / var(--weeks)) 100%;
-      }
-      table th:nth-child(4),
-      table td:nth-child(4) {
-        text-align: center;
-      }
-      #color option {
-        padding: 8px 12px;
-        font-weight: 500;
-      }
-      #color option[value="AG-62"] { background-color: #473220; color: white; }
-      #color option[value="AG-63"] { background-color: #c5ac80; color: black; }
-      #color option[value="AG-65"] { background-color: #bbcbb7; color: black; }
-      #color option[value="AG-66"] { background-color: #afb0ab; color: black; }
-      #color option[value="AG-67"] { background-color: #d8cd9c; color: black; }
-      #color option[value="AG-68"] { background-color: #c9c5bb; color: black; }
-      #color option[value="AG-69"] { background-color: #dacdb4; color: black; }
-      #color option[value="AG-70"] { background-color: #d1d8da; color: black; }
-      #color option[value="AG-71"] { background-color: #9ba2a4; color: black; }
-      #color option[value="AG-73"] { background-color: #92856d; color: black; }
-      #color option[value="AG-75"] { background-color: #755e8b; color: white; }
-      #color option[value="AG-76"] { background-color: #5b4032; color: white; }
-      #color option[value="AG-77"] { background-color: #9c8064; color: black; }
-      #color option[value="AG-78"] { background-color: #bfc1b5; color: black; }
-      #color option[value="AG-79"] { background-color: #3f4452; color: white; }
-      #color option[value="AG-80"] { background-color: #d3ebf3; color: black; }
-      select option:disabled {
-        display: none;
-      }
-      select option {
-        background-color: white;
-        color: #1e293b;
-        padding: 8px 12px;
-      }
-      select option:checked {
-        background: linear-gradient(#FF9D00, #FF9D00);
-        background-color: #FF9D00 !important;
-        color: white !important;
-      }
-      .nav-tab {
-        background: transparent;
-        border: none;
-        color: #FFFBF3;
-        font-size: 17px;
-        font-weight: 600;
-        padding: 6px 0;
-        border-bottom: 2px solid transparent;
-        cursor: pointer;
-        white-space: nowrap;
-      }
-      .nav-tab:hover {
-        color: #ffffff;
-        border-bottom-color: #FFCF71;
-      }
-      .nav-tab.active {
-        color: #ffffff;
-        border-bottom-color: #FF9D00;
-      }
-      .stat-card {
-        border: 2px solid #FFCF71;
-        border-radius: 1rem;
-        background: #ffffff;
-        box-shadow: 0 10px 24px rgba(123, 84, 47, 0.08);
-      }
-      .stat-label {
-        color: #B6771D;
-        font-size: 0.8rem;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-      }
-      .stat-value {
-        color: #3f2a1c;
-        font-weight: 700;
-        font-size: 1.85rem;
-        line-height: 1.2;
-      }
-      .mix-list {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 1rem;
-      }
-      .mix-circle-item {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 0.5rem;
-      }
-      .mix-ring {
-        --value: 0;
-        width: 120px;
-        height: 120px;
-        border-radius: 9999px;
-        background: conic-gradient(#FF9D00 calc(var(--value) * 1%), #343543 0);
-        display: grid;
-        place-items: center;
-        position: relative;
-      }
-      .mix-ring::before {
-        content: "";
-        position: absolute;
-        width: 88px;
-        height: 88px;
-        border-radius: 9999px;
-        background: #FFFBF3;
-      }
-      .mix-ring span {
-        position: relative;
-        z-index: 1;
-        color: #3f2a1c;
-        font-size: 1.65rem;
-        font-weight: 700;
-        line-height: 1;
-      }
-      .mix-circle-label {
-        color: #3f2a1c;
-        font-size: 0.85rem;
-        font-weight: 600;
-        text-align: center;
-      }
-      .mix-circle-count {
-        color: #B6771D;
-        font-size: 0.8rem;
-        text-align: center;
-      }
-      .deadline-list {
-        display: flex;
-        flex-direction: column;
-        justify-content: space-evenly;
-        gap: 0.5rem;
-        flex: 1;
-      }
-      .deadline-item {
-        border: 1px solid #FFCF71;
-        background: #FFFBF3;
-        border-radius: 0.85rem;
-        padding: 0.85rem;
-      }
-      .deadline-name {
-        color: #3f2a1c;
-        font-size: 0.95rem;
-        font-weight: 700;
-      }
-      .deadline-meta {
-        color: #B6771D;
-        font-size: 0.85rem;
-      }
-      .pagination-controls {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.75rem;
-      }
-      .pagination-btn {
-        border: 1px solid #FFCF71;
-        background: #FFFBF3;
-        color: #7B542F;
-        padding: 0.35rem 0.9rem;
-        border-radius: 0.6rem;
-        font-size: 0.85rem;
-        font-weight: 600;
-        transition: background-color 0.2s ease, border-color 0.2s ease;
-      }
-      .pagination-btn:hover:not(:disabled) {
-        background: #FFE8B8;
-        border-color: #FF9D00;
-      }
-      .pagination-btn:disabled {
-        opacity: 0.45;
-        cursor: not-allowed;
-      }
-      .pagination-info {
-        color: #7B542F;
-        font-size: 0.85rem;
-        font-weight: 600;
-      }
-      .util-card {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 0.65rem;
-      }
-      .util-ring {
-        --value: 0;
-        width: 120px;
-        height: 120px;
-        border-radius: 9999px;
-        background: conic-gradient(#FF9D00 calc(var(--value) * 1%), #343543 0);
-        display: grid;
-        place-items: center;
-        position: relative;
-      }
-      .util-ring::before {
-        content: "";
-        position: absolute;
-        width: 88px;
-        height: 88px;
-        border-radius: 9999px;
-        background: #FFFBF3;
-      }
-      .util-ring span {
-        position: relative;
-        z-index: 1;
-        color: #3f2a1c;
-        font-size: 1.8rem;
-        font-weight: 700;
-        line-height: 1;
-      }
-      .util-label {
-        color: #7B542F;
-        font-size: 0.8rem;
-        font-weight: 600;
-        text-align: center;
-      }
-      .spec-sheet-grid {
-        display: grid;
-        grid-template-columns: repeat(1, minmax(0, 1fr));
-        gap: 1.4rem;
-      }
-      .spec-sheet-card {
-        border: 1px solid #E7C777;
-        border-radius: 0.95rem;
-        background: #F9F6EF;
-        padding: 0.8rem 0.9rem 0.75rem;
-      }
-      .spec-sheet-title {
-        text-align: left;
-        font-size: 1.12rem;
-        font-weight: 700;
-        color: #7B542F;
-        padding: 0.2rem 0.05rem 0.55rem;
-      }
-      .spec-table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 0.84rem;
-        background: #ffffff;
-      }
-      .spec-table th,
-      .spec-table td {
-        border: 1px solid #E7C777;
-        padding: 0.38rem 0.45rem;
-        color: #3f2a1c;
-      }
-      .spec-table th {
-        background: #F2DFB3;
-        color: #7B542F;
-        font-weight: 700;
-      }
-      .spec-note {
-        margin-top: 0.55rem;
-        font-size: 0.8rem;
-        line-height: 1.35;
-        color: #64452D;
-      }
-      .spec-image-frame {
-        margin-top: 0.6rem;
-        height: 230px;
-        border: 1px solid #E7C777;
-        border-radius: 0.65rem;
-        background: #ffffff;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        overflow: hidden;
-      }
-      .spec-image-trigger {
-        width: 100%;
-        height: 100%;
-        border: 0;
-        padding: 0;
-        margin: 0;
-        background: transparent;
-        cursor: zoom-in;
-      }
-      .spec-image {
-        width: 100%;
-        height: 100%;
-        object-fit: contain;
-        object-position: center;
-        transition: transform 0.2s ease;
-      }
-      .spec-image-trigger:hover .spec-image {
-        transform: scale(1.06);
-      }
-      .spec-image-modal {
-        position: fixed;
-        inset: 0;
-        background: rgba(33, 24, 17, 0.78);
-        display: none;
-        align-items: center;
-        justify-content: center;
-        z-index: 1000;
-        padding: 1rem;
-      }
-      .spec-image-modal.open {
-        display: flex;
-      }
-      .spec-image-modal-content {
-        width: min(92vw, 1200px);
-        max-height: 90vh;
-        background: #fff;
-        border: 2px solid #FFCF71;
-        border-radius: 0.9rem;
-        padding: 0.7rem;
-        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
-        position: relative;
-      }
-      .spec-image-modal-close {
-        position: absolute;
-        top: 0.55rem;
-        right: 0.55rem;
-        border: 0;
-        border-radius: 0.45rem;
-        padding: 0.35rem 0.6rem;
-        font-size: 0.8rem;
-        font-weight: 700;
-        color: #fff;
-        background: #7B542F;
-        cursor: pointer;
-      }
-      .spec-image-modal-img {
-        width: 100%;
-        height: min(82vh, 840px);
-        object-fit: contain;
-        border-radius: 0.5rem;
-        background: #fff;
-      }
-      .swatch-grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 2rem;
-      }
-      .swatch-list {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 0.65rem;
-      }
-      .swatch-item {
-        border-radius: 0.6rem;
-        border: 1px solid #E7C777;
-        box-shadow: 0 6px 16px rgba(123, 84, 47, 0.08);
-        text-align: center;
-        font-size: 0.95rem;
-        font-weight: 700;
-        padding: 1.25rem 0.45rem;
-      }
-      @media (min-width: 1024px) {
-        .spec-sheet-grid {
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-        }
-      }
-      @media (max-width: 1023px) {
-        .swatch-grid {
-          grid-template-columns: repeat(1, minmax(0, 1fr));
-        }
-      }
-      @media print {
-        body {
-          background: white;
-        }
-        @page {
-          size: A4 landscape;
-          margin: 12mm;
-        }
-        main {
-          display: block !important;
-        }
-        section {
-          padding: 0 !important;
-        }
-        .no-print {
-          display: none !important;
-        }
-        .print-full {
-          width: 100% !important;
-        }
-        .gantt-bar {
-          break-inside: avoid;
-        }
-        table {
-          page-break-inside: avoid;
-        }
-      }
+      main { max-width: 1320px; margin: 0 auto; padding: 1.75rem 1.5rem 5rem; }
+      .view > * + * { margin-top: 1.5rem; }
+      .page-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+      .page-head h1 { font-size: 2rem; }
+
+      /* Overview */
+      .summary { font-size: 1.15rem; max-width: 70ch; }
+      .summary strong { font-weight: 600; }
+      .summary .late { color: var(--late); }
+      .attention { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1.5rem; align-items: start; }
+      .attention.single { grid-template-columns: 1fr; }
+      @media (max-width: 980px) { .attention { grid-template-columns: 1fr; } }
+      @media (max-width: 600px) { ul.alerts li { grid-template-columns: 4.5rem 1fr; } ul.alerts li > :last-child { grid-column: 2; } }
+
+      .alerts { list-style: none; margin: 0; padding: 0 1.25rem 0.5rem; }
+      .alerts li { display: grid; grid-template-columns: 6.5rem 1fr auto; gap: 0.75rem; align-items: baseline; padding: 0.6rem 0; border-top: 1px solid var(--line); }
+      .alerts a { color: var(--walnut); font-weight: 600; text-decoration: none; white-space: nowrap; }
+      .alerts a:hover { text-decoration: underline; }
+      .alerts-more { padding: 0 1.25rem 1rem; }
+      .ok-line { padding: 0 1.25rem 1.25rem; color: var(--ok); font-weight: 500; }
+
+      .drafts { padding: 0 1.25rem 1rem; }
+      .draft { padding: 0.9rem 0; border-top: 1px solid var(--line); }
+      .draft-line { display: flex; gap: 0.9rem; flex-wrap: wrap; align-items: baseline; }
+      .draft-line strong { font-family: var(--font-tight); font-size: 1.1rem; }
+      .draft-actions { display: flex; gap: 0.5rem; margin-top: 0.6rem; flex-wrap: wrap; }
+      .draft .form-row { margin-top: 0.6rem; }
+      .draft .field input, .draft .field select { min-height: 40px; font-size: 0.95rem; }
+
+      /* Worker board */
+      .now-working { color: var(--ok); font-weight: 500; }
+      .now-absent { color: var(--late); font-weight: 500; }
+
+      /* Order detail */
+      .detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+      .detail-head h1 { font-size: 2.25rem; }
+      .detail-facts { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-top: 0.4rem; color: var(--ink-soft); }
+      .detail-actions { display: flex; gap: 0.5rem; }
+      .dates { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0; }
+      .dates div { padding: 1rem 1.25rem; border-right: 1px solid var(--line); }
+      .dates div:last-child { border-right: 0; }
+      .dates dt { font-size: 0.85rem; color: var(--ink-soft); }
+      .dates dd { margin: 0.2rem 0 0; font-family: var(--font-tight); font-size: 1.35rem; font-weight: 600; }
+
+      .timeline { padding: 0.5rem 1.25rem 1.25rem; }
+      .tl-row { display: grid; grid-template-columns: 9rem 1fr; align-items: center; min-height: 34px; }
+      .tl-row > span { font-size: 0.9rem; }
+      .tl-track { position: relative; height: 34px; border-left: 1px solid var(--line); }
+      .tl-days { position: absolute; inset: 0; display: flex; }
+      .tl-days i { flex: 1; border-right: 1px solid var(--line); }
+      .tl-bar { position: absolute; top: 8px; height: 18px; min-width: 3px; border-radius: 2px; background: var(--walnut); }
+      .tl-head .tl-track { height: auto; border-left: 0; }
+      .tl-head .tl-days { position: static; }
+      .tl-head .tl-days i { font-style: normal; font-size: 0.8rem; color: var(--ink-soft); border-right: 0; padding: 0 0 0.25rem 0.25rem; white-space: nowrap; overflow: hidden; }
+      .tl-done { font-size: 0.85rem; color: var(--ink-soft); padding-left: 0.5rem; }
+
+      /* Specifications */
+      .spec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem; }
+      .spec-grid .panel img { display: block; width: 100%; height: 220px; object-fit: contain; background: #fff; border-top: 1px solid var(--line); cursor: zoom-in; }
+      .spec-grid button.img { padding: 0; border: 0; background: none; width: 100%; cursor: zoom-in; }
+      .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 0.75rem; padding: 0 1.25rem 1.25rem; }
+      .swatches div { border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; font-size: 0.9rem; }
+      .swatches div span { display: block; height: 56px; }
+      .swatches div p { padding: 0.4rem 0.6rem; }
+      .rules { padding: 0 1.25rem 1.25rem; max-width: 75ch; }
+      .rules li + li { margin-top: 0.4rem; }
+      dialog.zoom { border: 0; padding: 0; border-radius: var(--r); max-width: 92vw; }
+      dialog.zoom::backdrop { background: rgba(35, 40, 44, 0.7); }
+      dialog.zoom img { display: block; max-width: 92vw; max-height: 86vh; }
     </style>
   </head>
-  <body class="min-h-screen bg-gradient-to-br from-amber-50 to-orange-50" style="color: #3f2a1c;">
-    <main class="min-h-screen">
-      <header class="shadow-sm sticky top-0 z-40" style="background: linear-gradient(135deg, #7B542F 0%, #B6771D 100%); border-bottom: 2px solid #FF9D00;">
-        <div class="max-w-7xl mx-auto px-6 py-6">
-          <div class="flex flex-wrap items-center justify-between gap-4">
-            <button
-              id="brandHome"
-              type="button"
-              class="flex items-center gap-4 cursor-pointer"
-              style="background: transparent; border: 0; padding: 0; text-align: left;"
-            >
-              <img src="image-removebg-preview (1).png" alt="BA Cabinet Concepts Logo" class="h-16 w-auto" />
-              <div>
-                <h1 class="text-2xl font-bold text-white">BACabinetConcepts</h1>
-                <p class="text-sm text-amber-100">Production Scheduling &amp; Resource Allocation System</p>
-              </div>
-            </button>
-            <div class="flex gap-5 no-print overflow-x-auto" role="tablist" aria-label="Primary navigation">
-              <button
-                id="navDashboard"
-                type="button"
-                class="nav-tab active"
-                aria-selected="true"
-              >
-                Dashboard
-              </button>
-              <button
-                id="navOrders"
-                type="button"
-                class="nav-tab"
-                aria-selected="false"
-              >
-                Orders
-              </button>
-              <button
-                id="navAttendance"
-                type="button"
-                class="nav-tab"
-                aria-selected="false"
-              >
-                Attendance
-              </button>
-              <button
-                id="navCabinet"
-                type="button"
-                class="nav-tab"
-                aria-selected="false"
-              >
-                Cabinet Specifications
-              </button>
-              <button
-                id="navDecision"
-                type="button"
-                class="nav-tab"
-                aria-selected="false"
-              >
-                Optimization Setup
-              </button>
-            </div>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#overview"><img src="image-removebg-preview%20(1).png" alt="" /><span>BA Cabinet Concepts</span></a>
+      <nav aria-label="Main">
+        <a href="#overview">Overview</a>
+        <a href="#orders">Orders</a>
+        <a href="#attendance">Attendance</a>
+        <a href="#history">History</a>
+        <a href="#specs">Specifications</a>
+      </nav>
+      <span class="spacer"></span>
+      <a class="station-link" href="/station" target="_blank" rel="noopener">Work station</a>
+      <span id="clock" class="clock"></span>
+    </header>
+
+    <main>
+      <!-- Overview -->
+      <section id="view-overview" class="view" hidden>
+        <div class="page-head">
+          <h1 id="todayTitle"></h1>
+        </div>
+        <p id="summary" class="summary"></p>
+        <div id="attention" class="attention">
+          <div class="panel">
+            <div class="panel-head"><h2>Needs attention</h2></div>
+            <ul id="alerts" class="alerts"></ul>
+            <div id="alertsMore" class="alerts-more"></div>
+          </div>
+          <div id="draftsPanel" class="panel" hidden>
+            <div class="panel-head"><h2>Draft orders</h2><p class="muted">Check before they enter production</p></div>
+            <div id="drafts" class="drafts"></div>
           </div>
         </div>
-      </header>
-
-      <section class="max-w-7xl mx-auto px-6 py-10">
-        <div id="dashboardPage">
-          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-            <div class="stat-card p-6">
-              <p class="stat-label">Total Orders</p>
-              <p id="statTotalOrders" class="stat-value mt-2">0</p>
-            </div>
-            <div class="stat-card p-6">
-              <p class="stat-label">Active Orders</p>
-              <p id="statActiveOrders" class="stat-value mt-2">0</p>
-            </div>
-            <div class="stat-card p-6">
-              <p class="stat-label">Completed Orders</p>
-              <p id="statCompletedOrders" class="stat-value mt-2">0</p>
-            </div>
-            <div class="stat-card p-6">
-              <p class="stat-label">Due In 7 Days</p>
-              <p id="statDueSoon" class="stat-value mt-2">0</p>
-            </div>
-            <div class="stat-card p-6">
-              <p class="stat-label">Total Units</p>
-              <p id="statTotalUnits" class="stat-value mt-2">0</p>
-            </div>
-            <div class="stat-card p-6">
-              <p class="stat-label">Pending Units</p>
-              <p id="statPendingUnits" class="stat-value mt-2">0</p>
-            </div>
-          </div>
-
-          <div class="mt-6 bg-white rounded-2xl p-6 shadow-lg" style="border: 2px solid #FFCF71;">
-            <h3 class="text-base font-semibold" style="color: #3f2a1c;">Today's Operations Summary</h3>
-            <p class="text-xs mt-1 mb-4" style="color: #B6771D;">Combined task list for the selected day across all active projects</p>
-            <div id="todayOperationsSummary">
-              <p class="text-sm" style="color: #B6771D;">No operations for today.</p>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 xl:grid-cols-3 gap-6 mt-8">
-            <div class="bg-white rounded-2xl p-6 shadow-lg" style="border: 2px solid #FFCF71;">
-              <h3 class="text-base font-semibold" style="color: #3f2a1c;">Priority Mix</h3>
-              <p class="text-xs mt-1 mb-5" style="color: #B6771D;">Order distribution by urgency</p>
-              <div id="priorityBreakdown" class="mix-list">
-                <p class="text-sm" style="color: #B6771D;">No data yet.</p>
-              </div>
-            </div>
-
-            <div class="bg-white rounded-2xl p-6 shadow-lg" style="border: 2px solid #FFCF71;">
-              <h3 class="text-base font-semibold" style="color: #3f2a1c;">Cabinet Type Mix</h3>
-              <p class="text-xs mt-1 mb-5" style="color: #B6771D;">Current workload by product type</p>
-              <div id="cabinetBreakdown" class="mix-list">
-                <p class="text-sm" style="color: #B6771D;">No data yet.</p>
-              </div>
-            </div>
-
-            <div class="bg-white rounded-2xl p-6 shadow-lg flex flex-col" style="border: 2px solid #FFCF71;">
-              <h3 class="text-base font-semibold" style="color: #3f2a1c;">Upcoming Deadlines</h3>
-              <p class="text-xs mt-1 mb-5" style="color: #B6771D;">Next orders to complete</p>
-              <div id="upcomingDeadlines" class="deadline-list">
-                <p class="text-sm" style="color: #B6771D;">No orders yet.</p>
-              </div>
-              <div class="pagination-controls mt-4">
-                <button id="deadlinesPrevBtn" type="button" class="pagination-btn">Prev</button>
-                <span id="deadlinesPageInfo" class="pagination-info">Page 1 of 1</span>
-                <button id="deadlinesNextBtn" type="button" class="pagination-btn">Next</button>
-              </div>
-            </div>
-          </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Orders in production</h2><p class="muted">Units done per stage, earliest due first</p></div>
+          <div class="table-wrap" id="overviewOrders"></div>
         </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Shop floor</h2><p id="boardNote" class="muted"></p></div>
+          <div class="table-wrap" id="workerBoard"></div>
+        </div>
+      </section>
 
-        <div id="ordersPage" class="hidden">
-          <div class="bg-white rounded-2xl p-8 shadow-lg mb-8 no-print" style="border: 2px solid #FFCF71;">
-            <div class="flex items-center justify-between mb-6">
-              <div>
-                <h2 class="text-xl font-semibold" style="color: #7B542F;">Add New Order</h2>
-                <p class="text-sm mt-1" style="color: #B6771D;">Create a new production order</p>
-              </div>
-              <div class="flex items-center gap-2">
-                <label class="text-sm font-medium" style="color: #7B542F;">Demo date:</label>
-                <input
-                  type="date"
-                  id="demoDate"
-                  class="rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2"
-                  style="border-color: #FFCF71; --tw-ring-color: #FF9D00;"
-                />
-                <button
-                  id="clearDemoDate"
-                  class="px-4 py-2 rounded-lg text-white text-sm font-medium transition"
-                  style="background: #B6771D;"
-                  onmouseover="this.style.background='#7B542F'"
-                  onmouseout="this.style.background='#B6771D'"
-                >
-                  Today
-                </button>
-              </div>
-            </div>
-
-            <form id="orderForm" class="grid grid-cols-1 md:grid-cols-6 gap-4">
-              <input
-                type="text"
-                id="customerName"
-                placeholder="Customer Name"
-                class="rounded-lg border px-4 py-3 text-sm focus:outline-none focus:ring-2"
-                style="border-color: #FFCF71; --tw-ring-color: #FF9D00;"
-                required
-              />
-              <select
-                id="cabinetType"
-                class="rounded-lg border px-4 py-3 text-sm focus:outline-none focus:ring-2"
-                style="border-color: #FFCF71; --tw-ring-color: #FF9D00;"
-                required
-              >
-                <option value="" disabled selected>Cabinet Type</option>
-                <option value="Tall Cabinet">Tall Cabinet</option>
-                <option value="Hanging Cabinet">Hanging Cabinet</option>
-                <option value="Shelves">Shelves</option>
+      <!-- Orders -->
+      <section id="view-orders" class="view" hidden>
+        <div class="page-head"><h1>Orders</h1></div>
+        <div class="panel">
+          <div class="panel-head"><h2>New order</h2><p class="muted">Due date at least 7 days ahead, 3 to 50 units</p></div>
+          <form id="orderForm" class="form-row" style="padding: 0 1.25rem 1.25rem" novalidate>
+            <label class="field">Customer
+              <input name="customer_name" required autocomplete="off" placeholder="CUST-012" />
+            </label>
+            <label class="field">Cabinet type
+              <select name="cabinet_type" required>
+                <option value="">Choose</option>
+                <option>Tall Cabinet</option>
+                <option>Hanging Cabinet</option>
+                <option>Shelves</option>
               </select>
-              <select
-                id="color"
-                class="rounded-lg border px-4 py-3 text-sm focus:outline-none focus:ring-2"
-                style="border-color: #FFCF71; --tw-ring-color: #FF9D00;"
-                required
-              >
-                <option value="">Color</option>
-                <option value="AG-62">AG-62 (#473220)</option>
-                <option value="AG-63">AG-63 (#c5ac80)</option>
-                <option value="AG-65">AG-65 (#bbcbb7)</option>
-                <option value="AG-66">AG-66 (#afb0ab)</option>
-                <option value="AG-67">AG-67 (#d8cd9c)</option>
-                <option value="AG-68">AG-68 (#c9c5bb)</option>
-                <option value="AG-69">AG-69 (#dacdb4)</option>
-                <option value="AG-70">AG-70 (#d1d8da)</option>
-                <option value="AG-71">AG-71 (#9ba2a4)</option>
-                <option value="AG-73">AG-73 (#92856d)</option>
-                <option value="AG-75">AG-75 (#755e8b)</option>
-                <option value="AG-76">AG-76 (#5b4032)</option>
-                <option value="AG-77">AG-77 (#9c8064)</option>
-                <option value="AG-78">AG-78 (#bfc1b5)</option>
-                <option value="AG-79">AG-79 (#3f4452)</option>
-                <option value="AG-80">AG-80 (#d3ebf3)</option>
-              </select>
-              <input
-                type="number"
-                id="quantity"
-                placeholder="Qty"
-                min="3"
-                max="50"
-                class="rounded-lg border px-4 py-3 text-sm focus:outline-none focus:ring-2"
-                style="border-color: #FFCF71; --tw-ring-color: #FF9D00;"
-                required
-              />
-              <input
-                type="date"
-                id="completionDate"
-                class="rounded-lg border px-4 py-3 text-sm focus:outline-none focus:ring-2"
-                style="border-color: #FFCF71; --tw-ring-color: #FF9D00;"
-                required
-              />
-              <button
-                type="submit"
-                class="rounded-lg text-white px-6 py-3 font-semibold transition shadow-lg whitespace-nowrap"
-                style="background: #FF9D00;"
-                onmouseover="this.style.background='#B6771D'"
-                onmouseout="this.style.background='#FF9D00'"
-              >
-                Add Order
-              </button>
-            </form>
-          </div>
-
-          <div class="grid grid-cols-1 xl:grid-cols-4 gap-6">
-            <div class="xl:col-span-3 bg-white rounded-2xl shadow-lg overflow-hidden print-full" style="border: 2px solid #FFCF71;">
-              <div class="flex justify-between items-center p-8 no-print" style="border-bottom: 2px solid #FFCF71;">
-                <div>
-                  <h2 class="text-xl font-semibold" style="color: #7B542F;">Active Orders</h2>
-                  <p class="text-sm mt-1" style="color: #B6771D;">Orders currently in progress</p>
-                </div>
-              </div>
-
-              <div class="overflow-x-auto">
-                <table class="w-full min-w-[1020px] text-sm">
-                  <thead>
-                    <tr class="border-b" style="background: linear-gradient(90deg, #FFCF71, #FFE8B8); border-bottom: 2px solid #B6771D;">
-                      <th class="text-left p-4 font-semibold" style="color: #7B542F;">Status</th>
-                      <th class="text-left p-4 font-semibold" style="color: #7B542F;">Priority</th>
-                      <th class="text-left p-4 font-semibold" style="color: #7B542F;">Product</th>
-                      <th class="text-left p-4 font-semibold" style="color: #7B542F;">Customer</th>
-                      <th class="text-left p-4 font-semibold" style="color: #7B542F;">Start</th>
-                      <th class="text-left p-4 font-semibold" style="color: #7B542F;">End</th>
-                      <th class="text-center p-4 font-semibold" style="color: #7B542F;">Days</th>
-                      <th class="text-center p-4 font-semibold" style="color: #7B542F;">Qty</th>
-                      <th class="text-center p-4 font-semibold" style="color: #7B542F;">Color</th>
-                      <th class="text-center p-4 font-semibold" style="color: #7B542F;">Progress</th>
-                      <th class="text-left p-4 font-semibold no-print" style="color: #7B542F;">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody id="ordersTable" class="divide-y divide-slate-200">
-                    <tr>
-                      <td colspan="11" class="p-8 text-center" style="color: #B6771D;">
-                        Loading orders...
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <div class="pagination-controls p-4 no-print" style="border-top: 1px solid #FFCF71;">
-                <button id="ordersPrevBtn" type="button" class="pagination-btn">Prev</button>
-                <span id="ordersPageInfo" class="pagination-info">Page 1 of 1</span>
-                <button id="ordersNextBtn" type="button" class="pagination-btn">Next</button>
-              </div>
-            </div>
-
-            <div class="bg-white rounded-2xl shadow-lg overflow-hidden no-print" style="border: 2px solid #FFCF71;">
-              <div class="p-6" style="border-bottom: 2px solid #FFCF71;">
-                <h3 class="text-lg font-semibold" style="color: #7B542F;">Completed Orders</h3>
-                <p class="text-xs mt-1" style="color: #B6771D;">Finished projects</p>
-              </div>
-              <div class="overflow-auto" style="max-height: 520px;">
-                <table class="w-full text-xs">
-                  <thead>
-                    <tr style="background: linear-gradient(90deg, #FFE8B8, #FFF2D6); border-bottom: 1px solid #E7C777;">
-                      <th class="text-left p-3 font-semibold" style="color: #7B542F;">Customer</th>
-                      <th class="text-left p-3 font-semibold" style="color: #7B542F;">Product</th>
-                      <th class="text-left p-3 font-semibold" style="color: #7B542F;">End</th>
-                      <th class="text-center p-3 font-semibold" style="color: #7B542F;">Progress</th>
-                      <th class="text-center p-3 font-semibold no-print" style="color: #7B542F;">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody id="completedOrdersTable" class="divide-y divide-amber-100">
-                    <tr>
-                      <td colspan="5" class="p-6 text-center" style="color: #B6771D;">
-                        No completed orders yet.
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-
-          <div id="machineUtilizationSection" class="mt-10 bg-white rounded-2xl p-8 shadow-lg no-print hidden" style="border: 2px solid #FFCF71;">
-            <div class="mb-6">
-              <h3 class="text-xl font-semibold" style="color: #7B542F;">Machine Utilization List</h3>
-              <p class="text-sm mt-1" style="color: #B6771D;">Current utilization across all production stages</p>
-            </div>
-            <div id="machineUtilizationList" class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-6">
-              <p class="text-sm" style="color: #B6771D;">Loading utilization...</p>
-            </div>
-          </div>
-
-          <section
-            id="projectView"
-            class="mt-10 bg-white rounded-2xl p-8 shadow-lg hidden"
-            style="border: 2px solid #FFCF71;"
-          >
-            <div class="flex items-center justify-between gap-3 mb-8 pb-6" style="border-bottom: 2px solid #FFCF71;">
-              <div>
-                <h3 class="text-xl font-semibold" style="color: #7B542F;">Machine Schedule</h3>
-                <p class="text-sm mt-1" id="projectSubtitle" style="color: #B6771D;">
-                  Machine timeline for selected order
-                </p>
-                <p class="text-sm mt-1" id="projectDateRange" style="color: #B6771D;">
-                  Project Dates: N/A - N/A
-                </p>
-              </div>
-              <div class="flex gap-2">
-                <button
-                  id="downloadPdfBtn"
-                  class="px-4 py-2 rounded-lg text-white text-sm font-semibold transition"
-                  style="background: #FF9D00;"
-                  onmouseover="this.style.background='#B6771D'"
-                  onmouseout="this.style.background='#FF9D00'"
-                >
-                  Download PDF
-                </button>
-                <button
-                  id="closeProjectView"
-                  class="px-4 py-2 rounded-lg transition font-medium text-white"
-                  style="background: #7B542F;"
-                  onmouseover="this.style.background='#B6771D'"
-                  onmouseout="this.style.background='#7B542F'"
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-
-            <div class="mt-6">
-              <div
-                id="timelineWeeks"
-                class="grid grid-cols-[12rem_1fr] items-center text-[12px] mb-4"
-                style="color: #B6771D;"
-              >
-                <div></div>
-                <div id="timelineWeekLabels" class="grid w-full font-semibold"></div>
-              </div>
-              <div class="space-y-4" id="timelineSteps"></div>
-            </div>
-
-            <div class="mt-8 pt-6 border-t border-slate-200 text-center text-sm" style="color: #B6771D;">
-              Machine Schedule Visualization
-            </div>
-          </section>
+            </label>
+            <label class="field">Color
+              <select name="color" required id="colorSelect"></select>
+            </label>
+            <label class="field" style="width: 7rem">Quantity
+              <input name="quantity" type="number" min="3" max="50" step="1" required />
+            </label>
+            <label class="field">Due date
+              <input name="completion_date" type="date" required id="dueInput" />
+            </label>
+            <button class="btn btn-primary" type="submit" style="min-height: 44px">Add order</button>
+            <p id="orderFormError" class="form-error" role="alert" style="flex-basis: 100%"></p>
+          </form>
         </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Orders in production</h2><p class="muted">Select an order to see its plan</p></div>
+          <div class="table-wrap" id="ordersTable"></div>
+        </div>
+      </section>
 
-        <div id="attendancePage" class="hidden">
-          <div class="bg-white rounded-2xl p-8 shadow-lg mb-8 no-print" style="border: 2px solid #FFCF71;">
-            <div class="mb-6">
-              <h2 class="text-xl font-semibold" style="color: #7B542F;">Attendance Management</h2>
-              <p class="text-sm mt-1" style="color: #B6771D;">Mark absent resources so they are not assigned on that date.</p>
-            </div>
+      <!-- Order detail -->
+      <section id="view-order" class="view" hidden>
+        <div id="orderDetail"></div>
+      </section>
 
-            <form id="attendanceForm" class="grid grid-cols-1 md:grid-cols-5 gap-4">
-              <input
-                type="date"
-                id="attendanceDate"
-                class="rounded-lg border px-4 py-3 text-sm focus:outline-none focus:ring-2"
-                style="border-color: #FFCF71; --tw-ring-color: #FF9D00;"
-                required
-              />
-              <select
-                id="attendanceResource"
-                class="rounded-lg border px-4 py-3 text-sm focus:outline-none focus:ring-2"
-                style="border-color: #FFCF71; --tw-ring-color: #FF9D00;"
-                required
-              >
-                <option value="" disabled selected>Select Resource</option>
-              </select>
-              <input
-                type="text"
-                id="attendanceReason"
-                placeholder="Reason (optional)"
-                class="rounded-lg border px-4 py-3 text-sm focus:outline-none focus:ring-2 md:col-span-2"
-                style="border-color: #FFCF71; --tw-ring-color: #FF9D00;"
-              />
-              <button
-                type="submit"
-                class="rounded-lg text-white px-6 py-3 font-semibold transition shadow-lg whitespace-nowrap"
-                style="background: #FF9D00;"
-                onmouseover="this.style.background='#B6771D'"
-                onmouseout="this.style.background='#FF9D00'"
-              >
-                Mark Absent
-              </button>
-            </form>
+      <!-- Attendance -->
+      <section id="view-attendance" class="view" hidden>
+        <div class="page-head"><h1>Attendance</h1></div>
+        <div class="panel">
+          <div class="panel-head"><h2>Mark a worker absent</h2><p class="muted">The plan moves their work to others with the same role</p></div>
+          <form id="attendanceForm" class="form-row" style="padding: 0 1.25rem 1.25rem" novalidate>
+            <label class="field">Date <input name="date" type="date" required /></label>
+            <label class="field">Worker <select name="resource" required id="workerSelect"></select></label>
+            <label class="field" style="flex: 1; min-width: 14rem">Reason (optional) <input name="reason" autocomplete="off" /></label>
+            <button class="btn btn-primary" type="submit" style="min-height: 44px">Mark absent</button>
+            <p id="attendanceError" class="form-error" role="alert" style="flex-basis: 100%"></p>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Absences</h2></div>
+          <div class="table-wrap" id="attendanceTable"></div>
+        </div>
+      </section>
+
+      <!-- History -->
+      <section id="view-history" class="view" hidden>
+        <div class="page-head"><h1>Completed orders</h1></div>
+        <div class="panel"><div class="table-wrap" id="historyTable"></div></div>
+      </section>
+
+      <!-- Specifications -->
+      <section id="view-specs" class="view" hidden>
+        <div class="page-head"><h1>Specifications</h1></div>
+        <div class="spec-grid">
+          <div class="panel">
+            <div class="panel-head"><h2>Tall cabinet</h2></div>
+            <table class="data">
+              <thead><tr><th>Component</th><th class="num">Pieces</th><th class="num">Size (mm)</th></tr></thead>
+              <tbody>
+                <tr><td>Top panel</td><td class="num">1</td><td class="num">600 × 560</td></tr>
+                <tr><td>Bottom panel</td><td class="num">1</td><td class="num">600 × 560</td></tr>
+                <tr><td>Side panels</td><td class="num">2</td><td class="num">2100 × 560</td></tr>
+                <tr><td>Back panel</td><td class="num">1</td><td class="num">600 × 2100</td></tr>
+                <tr><td>Doors</td><td class="num">2</td><td class="num">300 × 2100</td></tr>
+                <tr><td>Fixed shelves</td><td class="num">2</td><td class="num">600 × 560</td></tr>
+              </tbody>
+            </table>
+            <button type="button" class="img" data-zoom="8.png"><img src="8.png" alt="Tall cabinet drawing" /></button>
           </div>
-
-          <div class="bg-white rounded-2xl shadow-lg overflow-hidden" style="border: 2px solid #FFCF71;">
-            <div class="p-8" style="border-bottom: 2px solid #FFCF71;">
-              <h3 class="text-lg font-semibold" style="color: #7B542F;">Absence Records</h3>
-              <p class="text-sm mt-1" style="color: #B6771D;">Resources unavailable for selected dates.</p>
-            </div>
-            <div class="overflow-x-auto">
-              <table class="w-full text-sm">
-                <thead>
-                  <tr class="border-b" style="background: linear-gradient(90deg, #FFCF71, #FFE8B8); border-bottom: 2px solid #B6771D;">
-                    <th class="text-left p-4 font-semibold" style="color: #7B542F;">Date</th>
-                    <th class="text-left p-4 font-semibold" style="color: #7B542F;">Resource</th>
-                    <th class="text-left p-4 font-semibold" style="color: #7B542F;">Role</th>
-                    <th class="text-left p-4 font-semibold" style="color: #7B542F;">Reason</th>
-                    <th class="text-left p-4 font-semibold no-print" style="color: #7B542F;">Actions</th>
-                  </tr>
-                </thead>
-                <tbody id="attendanceTable" class="divide-y divide-slate-200">
-                  <tr>
-                    <td colspan="5" class="p-8 text-center" style="color: #B6771D;">
-                      Loading attendance...
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+          <div class="panel">
+            <div class="panel-head"><h2>Hanging cabinet</h2></div>
+            <table class="data">
+              <thead><tr><th>Component</th><th class="num">Pieces</th><th class="num">Size (mm)</th></tr></thead>
+              <tbody>
+                <tr><td>Top panel</td><td class="num">1</td><td class="num">1200 × 320</td></tr>
+                <tr><td>Bottom panel</td><td class="num">1</td><td class="num">1200 × 320</td></tr>
+                <tr><td>Side panels</td><td class="num">2</td><td class="num">700 × 320</td></tr>
+                <tr><td>Back panel</td><td class="num">1</td><td class="num">1200 × 700</td></tr>
+                <tr><td>Doors</td><td class="num">4</td><td class="num">300 × 700</td></tr>
+                <tr><td>Fixed shelves</td><td class="num">2</td><td class="num">1200 × 320</td></tr>
+              </tbody>
+            </table>
+            <button type="button" class="img" data-zoom="9.png"><img src="9.png" alt="Hanging cabinet drawing" /></button>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h2>Shelves</h2></div>
+            <table class="data">
+              <thead><tr><th>Component</th><th class="num">Pieces</th><th class="num">Size (mm)</th></tr></thead>
+              <tbody>
+                <tr><td>Top panel</td><td class="num">1</td><td class="num">800 × 300</td></tr>
+                <tr><td>Bottom panel</td><td class="num">1</td><td class="num">800 × 300</td></tr>
+                <tr><td>Side panels</td><td class="num">2</td><td class="num">1800 × 300</td></tr>
+                <tr><td>Shelves</td><td class="num">6</td><td class="num">800 × 300</td></tr>
+                <tr><td>Back panel</td><td class="num">1</td><td class="num">800 × 1800</td></tr>
+                <tr><td>Support rails</td><td class="num">2</td><td class="num">760 × 70</td></tr>
+              </tbody>
+            </table>
+            <button type="button" class="img" data-zoom="10.png"><img src="10.png" alt="Shelves drawing" /></button>
           </div>
         </div>
 
-        <div id="cabinetPage" class="hidden">
-          <div class="rounded-2xl p-8 shadow-lg" style="border: 2px solid #FFCF71; background: #F6F6F6;">
-            <div class="mb-7">
-              <h2 class="text-4xl font-semibold" style="color: #7B542F;">Cabinet Specifications</h2>
-              <p class="text-sm mt-1" style="color: #B6771D;">Standard component dimensions and approved color references</p>
-            </div>
-
-            <div class="spec-sheet-grid">
-              <div class="spec-sheet-card">
-                <div class="spec-sheet-title">Tall Cabinet</div>
-                <table class="spec-table">
-                  <thead>
-                    <tr>
-                      <th>Component</th>
-                      <th>Quantity</th>
-                      <th>Size (mm)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr><td>Top Panel</td><td>1 pc</td><td>600 x 560</td></tr>
-                    <tr><td>Bottom Panel</td><td>1 pc</td><td>600 x 560</td></tr>
-                    <tr><td>Side Panels</td><td>2 pcs</td><td>2100 x 560</td></tr>
-                    <tr><td>Back Panel</td><td>1 pc</td><td>600 x 2100</td></tr>
-                    <tr><td>Doors</td><td>2 pcs</td><td>300 x 2100</td></tr>
-                    <tr><td>Fixed Shelves</td><td>2 pcs</td><td>600 x 560</td></tr>
-                  </tbody>
-                </table>
-                <div class="spec-image-frame">
-                  <button
-                    type="button"
-                    class="spec-image-trigger"
-                    data-spec-image="./8.png"
-                    data-spec-title="Tall Cabinet"
-                    aria-label="Open Tall Cabinet image"
-                  >
-                    <img
-                      src="./8.png"
-                      alt="Tall Cabinet"
-                      class="spec-image"
-                    />
-                  </button>
-                </div>
-              </div>
-
-              <div class="spec-sheet-card">
-                <div class="spec-sheet-title">Hanging Cabinet</div>
-                <table class="spec-table">
-                  <thead>
-                    <tr>
-                      <th>Component</th>
-                      <th>Quantity</th>
-                      <th>Size (mm)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr><td>Top Panel</td><td>1 pc</td><td>1200 x 320</td></tr>
-                    <tr><td>Bottom Panel</td><td>1 pc</td><td>1200 x 320</td></tr>
-                    <tr><td>Side Panels</td><td>2 pcs</td><td>700 x 320</td></tr>
-                    <tr><td>Back Panel</td><td>1 pc</td><td>1200 x 700</td></tr>
-                    <tr><td>Doors</td><td>4 pcs</td><td>300 x 700</td></tr>
-                    <tr><td>Fixed Shelves</td><td>2 pcs</td><td>1200 x 320</td></tr>
-                  </tbody>
-                </table>
-                <div class="spec-image-frame">
-                  <button
-                    type="button"
-                    class="spec-image-trigger"
-                    data-spec-image="./9.png"
-                    data-spec-title="Hanging Cabinet"
-                    aria-label="Open Hanging Cabinet image"
-                  >
-                    <img
-                      src="./9.png"
-                      alt="Hanging Cabinet"
-                      class="spec-image"
-                    />
-                  </button>
-                </div>
-              </div>
-
-              <div class="spec-sheet-card">
-                <div class="spec-sheet-title">Shelves</div>
-                <table class="spec-table">
-                  <thead>
-                    <tr>
-                      <th>Component</th>
-                      <th>Quantity</th>
-                      <th>Size (mm)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr><td>Top Panel</td><td>1 pc</td><td>800 x 300</td></tr>
-                    <tr><td>Bottom Panel</td><td>1 pc</td><td>800 x 300</td></tr>
-                    <tr><td>Side Panels</td><td>2 pcs</td><td>1800 x 300</td></tr>
-                    <tr><td>Shelves</td><td>6 pcs</td><td>800 x 300</td></tr>
-                    <tr><td>Back Panel</td><td>1 pc</td><td>800 x 1800</td></tr>
-                    <tr><td>Support Rails</td><td>2 pcs</td><td>760 x 70</td></tr>
-                  </tbody>
-                </table>
-                <div class="spec-image-frame">
-                  <button
-                    type="button"
-                    class="spec-image-trigger"
-                    data-spec-image="./10.png"
-                    data-spec-title="Shelves"
-                    aria-label="Open Shelves image"
-                  >
-                    <img
-                      src="./10.png"
-                      alt="Shelves"
-                      class="spec-image"
-                    />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div class="swatch-grid mt-10">
-              <div>
-                <h3 class="text-4xl font-bold mb-4 text-center" style="color: #2f2418;">Warm Browns / Beiges</h3>
-                <div class="swatch-list">
-                  <div class="swatch-item" style="background:#473220; color:#ffffff;">#473220</div>
-                  <div class="swatch-item" style="background:#afb0ab; color:#2f2418;">#afb0ab</div>
-                  <div class="swatch-item" style="background:#9c8064; color:#ffffff;">#9c8064</div>
-                  <div class="swatch-item" style="background:#d8cc9c; color:#2f2418;">#d8cc9c</div>
-                  <div class="swatch-item" style="background:#5b4032; color:#ffffff;">#5b4032</div>
-                  <div class="swatch-item" style="background:#c5ac80; color:#2f2418;">#c5ac80</div>
-                  <div class="swatch-item" style="background:#92856d; color:#ffffff;">#92856d</div>
-                  <div class="swatch-item" style="background:#dacdb4; color:#2f2418;">#dacdb4</div>
-                </div>
-              </div>
-
-              <div>
-                <h3 class="text-4xl font-bold mb-4 text-center" style="color: #2f2418;">Neutral Greys</h3>
-                <div class="swatch-list">
-                  <div class="swatch-item" style="background:#3f4452; color:#ffffff;">#3f4452</div>
-                  <div class="swatch-item" style="background:#756e6b; color:#ffffff;">#756e6b</div>
-                  <div class="swatch-item" style="background:#d1d8da; color:#2f2418;">#d1d8da</div>
-                  <div class="swatch-item" style="background:#bfc1b5; color:#2f2418;">#bfc1b5</div>
-                  <div class="swatch-item" style="background:#9ba2a4; color:#2f2418;">#9ba2a4</div>
-                  <div class="swatch-item" style="background:#bbcbb7; color:#2f2418;">#bbcbb7</div>
-                  <div class="swatch-item" style="background:#d3ebf3; color:#2f2418;">#d3ebf3</div>
-                  <div class="swatch-item" style="background:#c9c5bb; color:#2f2418;">#c9c5bb</div>
-                </div>
-              </div>
-            </div>
-          </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Laminate colors</h2></div>
+          <div id="swatches" class="swatches"></div>
         </div>
 
-        <div id="decisionPage" class="hidden">
-          <div class="rounded-2xl p-8 shadow-lg" style="border: 2px solid #FFCF71; background: #F6F6F6;">
-            <div class="text-center pb-5 mb-5" style="border-bottom: 1px solid #E7C777;">
-              <h2 class="text-4xl font-semibold" style="color: #7B542F;">Optimization Setup</h2>
-            </div>
+        <div class="panel">
+          <div class="panel-head"><h2>How the plan is made</h2></div>
+          <!-- Keep in step with backend/scheduler.py -->
+          <ul class="rules">
+            <li>Every cabinet goes through CNC Cutting, CNC Edging, CNC Routing, Assembly, Quality Assurance and Packing, in that order. A unit can move to the next stage as soon as it is finished in the previous one.</li>
+            <li>Standard hours per cabinet: Cutting 1.5, Edging 1.5, Routing 1.5, Assembly 4, Quality Assurance 0.5, Packing 1. That is 10 hours for every cabinet type.</li>
+            <li>Machine operators run the CNC machines, one unit per machine at a time. MO1 runs Cutting, MO2 Edging and MO3 Routing; another operator covers a machine only on days its own operator is absent.</li>
+            <li>Carpenters do Assembly and Quality Assurance. Helpers do Packing.</li>
+            <li>Working time is Monday to Saturday, 08:00 to 12:00 and 13:00 to 16:00: 7 hours a day.</li>
+            <li>Orders with the earliest due date go first. Absent workers get no work that day.</li>
+            <li>The plan is recalculated every time work is recorded, an order is added or an absence changes.</li>
+            <li>Priority comes from slack, the days between projected finish and due date: high under 1 day, medium under 3 days, low otherwise.</li>
+          </ul>
+        </div>
 
-            <div class="rounded-xl p-5 mb-6" style="border: 1px solid #E7C777; background: #FFFBF3;">
-              <p class="text-base leading-8" style="color: #3f2a1c;">
-                This module defines the model objective, declared parameters, workstation configuration,
-                and operational constraints used by the Python-based optimization system for production
-                scheduling and resource allocation.
-              </p>
-            </div>
-
-            <div class="spec-sheet-card mb-6">
-              <div class="spec-sheet-title">Optimization Objective</div>
-              <div class="rounded-lg p-4 mb-4" style="border: 1px solid #E7C777; background: #ffffff;">
-                <p class="text-3xl font-semibold" style="color: #3f2a1c;">
-                  Objective Function: Minimize Total Production Makespan (<em>C<sub>max</sub></em>)
-                </p>
-                <p class="text-base mt-4 leading-7" style="color: #64452D;">
-                  The system generates the shortest feasible production schedule while satisfying machine capacity,
-                  labor availability, and production sequence constraints.
-                </p>
-                <p class="text-base mt-2 leading-7" style="color: #64452D;">
-                  Makespan is calculated from the start of first job to the completion of the final job.
-                </p>
-              </div>
-            </div>
-
-            <div class="spec-sheet-card mb-6">
-              <div class="spec-sheet-title">Processing Time Parameters (Standard Time with 30% Allowance)</div>
-              <p class="text-sm mb-3" style="color: #64452D;">Derived from the Time and Motion Study (Appendix C).</p>
-              <table class="spec-table">
-                <thead>
-                  <tr>
-                    <th>Product / Process</th>
-                    <th>Standard Time (Hours)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr><td>Tall Cabinet</td><td>6.7 hrs</td></tr>
-                  <tr><td>Hanging Cabinet</td><td>8.46 hrs</td></tr>
-                  <tr><td>Shelves</td><td>5.84 hrs</td></tr>
-                </tbody>
-              </table>
-              <p class="spec-note">These values serve as the primary processing time parameters (p<sub>im</sub>) in the optimization model.</p>
-            </div>
-
-            <div class="spec-sheet-card mb-6">
-              <div class="spec-sheet-title">Workstation Configuration</div>
-              <table class="spec-table">
-                <thead>
-                  <tr>
-                    <th>Workstation</th>
-                    <th>Type</th>
-                    <th>Capacity</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr><td>CNC Cutting</td><td>Machine</td><td>1</td></tr>
-                  <tr><td>CNC Edging</td><td>Machine</td><td>1</td></tr>
-                  <tr><td>CNC Routing</td><td>Machine</td><td>1</td></tr>
-                  <tr><td>Assembly-QA-Packing</td><td>Manual</td><td>Labor-Based</td></tr>
-                </tbody>
-              </table>
-              <p class="spec-note">Manual operations are limited by available manpower per shift.</p>
-            </div>
-
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div class="spec-sheet-card">
-                <div class="spec-sheet-title">Scheduling Rules Applied</div>
-                <ul class="list-disc pl-6 text-base space-y-2" style="color: #3f2a1c;">
-                  <li>Fixed production sequence</li>
-                  <li>Cutting -> Edging -> Routing -> Assembly</li>
-                  <li>No overlapping jobs per machine</li>
-                  <li>Total assigned processing time per workstation</li>
-                </ul>
-              </div>
-              <div class="spec-sheet-card">
-                <div class="spec-sheet-title">Scheduling Horizon</div>
-                <ul class="list-disc pl-6 text-base space-y-2" style="color: #3f2a1c;">
-                  <li>Working Days per Week: 6</li>
-                  <li>Hours per Day: 8</li>
-                  <li>Planned Downtime: 1 hour per day</li>
-                  <li>Effective Machine Time: 7 hours/day</li>
-                </ul>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-1 lg:grid-cols-2 mt-6 text-sm" style="border-top: 1px solid #E7C777;">
-              <div class="p-3" style="border-right: 1px solid #E7C777; color: #64452D;">
-                <span class="font-semibold" style="color: #7B542F;">Optimization Engine:</span>
-                Constraint-Based Scheduling Solver
-              </div>
-              <div class="p-3" style="color: #64452D;">
-                <span class="font-semibold" style="color: #7B542F;">Model Type:</span>
-                Deterministic Job-Shop Scheduling
-              </div>
-            </div>
-          </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Time and motion study</h2><p class="muted">Standard time with 30% allowance, Appendix C. Not used by the planner yet.</p></div>
+          <table class="data">
+            <thead><tr><th>Product</th><th class="num">Standard time (hours)</th></tr></thead>
+            <tbody>
+              <tr><td>Tall cabinet</td><td class="num">6.70</td></tr>
+              <tr><td>Hanging cabinet</td><td class="num">8.46</td></tr>
+              <tr><td>Shelves</td><td class="num">5.84</td></tr>
+            </tbody>
+          </table>
         </div>
       </section>
     </main>
-    <div id="specImageModal" class="spec-image-modal" aria-hidden="true">
-      <div class="spec-image-modal-content">
-        <button id="specImageModalClose" type="button" class="spec-image-modal-close">Close</button>
-        <img id="specImageModalImg" src="" alt="Cabinet specification preview" class="spec-image-modal-img" />
-      </div>
-    </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
-    <script>
-      const colorSelect = document.getElementById("color");
-      const colorMap = {
-        "AG-62": { bg: "#473220", text: "#ffffff" },
-        "AG-63": { bg: "#c5ac80", text: "#000000" },
-        "AG-65": { bg: "#bbcbb7", text: "#000000" },
-        "AG-66": { bg: "#afb0ab", text: "#000000" },
-        "AG-67": { bg: "#d8cd9c", text: "#000000" },
-        "AG-68": { bg: "#c9c5bb", text: "#000000" },
-        "AG-69": { bg: "#dacdb4", text: "#000000" },
-        "AG-70": { bg: "#d1d8da", text: "#000000" },
-        "AG-71": { bg: "#9ba2a4", text: "#000000" },
-        "AG-73": { bg: "#92856d", text: "#000000" },
-        "AG-75": { bg: "#755e8b", text: "#ffffff" },
-        "AG-76": { bg: "#5b4032", text: "#ffffff" },
-        "AG-77": { bg: "#9c8064", text: "#000000" },
-        "AG-78": { bg: "#bfc1b5", text: "#000000" },
-        "AG-79": { bg: "#3f4452", text: "#ffffff" },
-        "AG-80": { bg: "#d3ebf3", text: "#000000" }
-      };
+    <dialog id="zoom" class="zoom"></dialog>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-      if (colorSelect) {
-        colorSelect.addEventListener("change", function () {
-          const color = colorMap[this.value];
-          if (color) {
-            this.style.backgroundColor = color.bg;
-            this.style.color = color.text;
-          } else {
-            this.style.backgroundColor = "";
-            this.style.color = "";
-          }
-        });
-      }
-
-      const navDashboard = document.getElementById("navDashboard");
-      const navOrders = document.getElementById("navOrders");
-      const navAttendance = document.getElementById("navAttendance");
-      const navCabinet = document.getElementById("navCabinet");
-      const navDecision = document.getElementById("navDecision");
-      const brandHome = document.getElementById("brandHome");
-      const dashboardPage = document.getElementById("dashboardPage");
-      const ordersPage = document.getElementById("ordersPage");
-      const attendancePage = document.getElementById("attendancePage");
-      const cabinetPage = document.getElementById("cabinetPage");
-      const decisionPage = document.getElementById("decisionPage");
-      const specImageModal = document.getElementById("specImageModal");
-      const specImageModalImg = document.getElementById("specImageModalImg");
-      const specImageModalClose = document.getElementById("specImageModalClose");
-
-      const openSpecImageModal = (imageSrc, imageTitle) => {
-        if (!specImageModal || !specImageModalImg) {
-          return;
-        }
-        specImageModalImg.src = imageSrc;
-        specImageModalImg.alt = `${imageTitle} preview`;
-        specImageModal.classList.add("open");
-        specImageModal.setAttribute("aria-hidden", "false");
-      };
-
-      const closeSpecImageModal = () => {
-        if (!specImageModal || !specImageModalImg) {
-          return;
-        }
-        specImageModal.classList.remove("open");
-        specImageModal.setAttribute("aria-hidden", "true");
-        specImageModalImg.src = "";
-      };
-
-      document.querySelectorAll(".spec-image-trigger").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const imageSrc = btn.getAttribute("data-spec-image") || "";
-          const imageTitle = btn.getAttribute("data-spec-title") || "Cabinet";
-          if (!imageSrc) {
-            return;
-          }
-          openSpecImageModal(imageSrc, imageTitle);
-        });
-      });
-
-      if (specImageModalClose) {
-        specImageModalClose.addEventListener("click", closeSpecImageModal);
-      }
-      if (specImageModal) {
-        specImageModal.addEventListener("click", (event) => {
-          if (event.target === specImageModal) {
-            closeSpecImageModal();
-          }
-        });
-      }
-      document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") {
-          closeSpecImageModal();
-        }
-      });
-
-      const setActivePage = (active) => {
-        const isDashboard = active === "dashboard";
-        const isOrders = active === "orders";
-        const isAttendance = active === "attendance";
-        const isCabinet = active === "cabinet";
-        const isDecision = active === "decision";
-
-        dashboardPage.classList.toggle("hidden", !isDashboard);
-        ordersPage.classList.toggle("hidden", !isOrders);
-        attendancePage.classList.toggle("hidden", !isAttendance);
-        cabinetPage.classList.toggle("hidden", !isCabinet);
-        decisionPage.classList.toggle("hidden", !isDecision);
-
-        navDashboard.classList.toggle("active", isDashboard);
-        navOrders.classList.toggle("active", isOrders);
-        navAttendance.classList.toggle("active", isAttendance);
-        navCabinet.classList.toggle("active", isCabinet);
-        navDecision.classList.toggle("active", isDecision);
-
-        navDashboard.setAttribute("aria-selected", isDashboard);
-        navOrders.setAttribute("aria-selected", isOrders);
-        navAttendance.setAttribute("aria-selected", isAttendance);
-        navCabinet.setAttribute("aria-selected", isCabinet);
-        navDecision.setAttribute("aria-selected", isDecision);
-      };
-
-      navDashboard.addEventListener("click", () => setActivePage("dashboard"));
-      navOrders.addEventListener("click", () => setActivePage("orders"));
-      navAttendance.addEventListener("click", () => setActivePage("attendance"));
-      navCabinet.addEventListener("click", () => setActivePage("cabinet"));
-      navDecision.addEventListener("click", () => setActivePage("decision"));
-      if (brandHome) {
-        brandHome.addEventListener("click", () => {
-          setActivePage("dashboard");
-          window.scrollTo({ top: 0, behavior: "smooth" });
-        });
-      }
-      setActivePage("dashboard");
-    </script>
-    <script src="script.js"></script>
+    <script src="shared.js"></script>
+    <script src="owner.js"></script>
   </body>
 </html>

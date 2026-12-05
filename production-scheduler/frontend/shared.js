@@ -95,3 +95,22 @@ function showToast(message, isError = false) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, isError ? 6000 : 3500);
 }
+
+/** "2026-12-08" -> "Tue 8 Dec" (year added when it is not this year). */
+function shortDate(key) {
+  if (!key) return "";
+  const [y, m, d] = key.slice(0, 10).split("-").map(Number);
+  const options = { weekday: "short", day: "numeric", month: "short" };
+  if (y !== new Date().getFullYear()) options.year = "numeric";
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, options);
+}
+
+/** Whole days from date key a to date key b. */
+function dayDiff(a, b) {
+  const utc = (k) => Date.UTC(...k.slice(0, 10).split("-").map((n, i) => Number(n) - (i === 1 ? 1 : 0)));
+  return Math.round((utc(b) - utc(a)) / 86_400_000);
+}
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}

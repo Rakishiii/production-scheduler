@@ -377,20 +377,62 @@ def build_schedule(conn, now):
 
 @app.route("/orders", methods=["GET"])
 def get_orders():
-    """Orders with derived progress and plan, sorted by due date."""
-    orders, _plan = build_schedule(get_db(), request_now())
-    # machine_schedule/assignments keep the shape the current order screen renders.
-    machine_schedule, assignments = {}, []
+    """Orders with derived progress and plan, sorted by due date, plus drafts waiting for the owner."""
+    conn = get_db()
+    orders, _plan = build_schedule(conn, request_now())
+    return jsonify({"orders": orders, "drafts": load_orders(conn, statuses=("draft",))})
+
+
+def collect_alerts(orders, plan, drafts, today):
+    """Derived alerts, most urgent first. `key` is stable while the condition lasts."""
+    alerts = []
     for order in orders:
-        machine_schedule[str(order["id"])] = {
-            stage: {"start": w["start"], "end": w["end"], "worker": ", ".join(w["workers"]), "machine": "N/A"}
-            for stage, w in order["schedule"].items()
-        }
-        assignments += [
-            {"order": f"O-{order['id']}", "process": stage, "worker": ", ".join(w["workers"]), "machine": "N/A"}
-            for stage, w in order["schedule"].items()
-        ]
-    return jsonify({"orders": orders, "machine_schedule": machine_schedule, "assignments": assignments})
+        if order["status"] != "In Progress":
+            continue
+        label = f"Order {order['id']} ({order['customer_name']})"
+        due = date.fromisoformat(order["completion_date"])
+        if order["projected_finish"] is None:
+            alerts.append({"key": f"unplanned:{order['id']}", "severity": "high", "kind": "unplanned",
+                           "order_id": order["id"],
+                           "message": f"{label} cannot be fully planned: no worker is available for some of its stages."})
+        elif order["at_risk"]:
+            projected = date.fromisoformat(order["projected_finish"][:10])
+            if due < today:
+                message = f"{label} was due {due.isoformat()} and is not finished. Projected finish {projected.isoformat()}."
+            else:
+                days = (projected - due).days
+                message = f"{label} is projected to finish {projected.isoformat()}, {days} day{'s' if days != 1 else ''} after its due date."
+            alerts.append({"key": f"late:{order['id']}", "severity": "high", "kind": "late",
+                           "order_id": order["id"], "message": message})
+        elif order["priority"] == "MEDIUM":
+            alerts.append({"key": f"tight:{order['id']}", "severity": "medium", "kind": "tight",
+                           "order_id": order["id"],
+                           "message": f"{label} has less than {scheduler.MEDIUM_SLACK_DAYS} days of slack before its due date."})
+
+    waiting = {}
+    for item in plan["unassigned"]:
+        waiting[item["stage"]] = waiting.get(item["stage"], 0) + item["units"]
+    for stage, units in waiting.items():
+        alerts.append({"key": f"unassigned:{stage}", "severity": "high", "kind": "unassigned", "order_id": None,
+                       "message": f"No {STAGE_ROLE[stage]} is available for {stage}: {units} unit(s) are waiting."})
+
+    absent = [worker_id for worker_id, w in plan["workers"].items() if w["absent"]]
+    if absent:
+        alerts.append({"key": f"absent:{plan['plan_date']}", "severity": "info", "kind": "absent", "order_id": None,
+                       "message": f"Absent on {plan['plan_date']}: {', '.join(absent)}. Their work is planned for others where possible."})
+    if drafts:
+        alerts.append({"key": "drafts", "severity": "info", "kind": "drafts", "order_id": None,
+                       "message": f"{len(drafts)} draft order{'s' if len(drafts) != 1 else ''} waiting for confirmation."})
+    rank = {"high": 0, "medium": 1, "info": 2}
+    return sorted(alerts, key=lambda a: rank[a["severity"]])
+
+
+@app.route("/alerts", methods=["GET"])
+def get_alerts():
+    conn = get_db()
+    now = request_now()
+    orders, plan = build_schedule(conn, now)
+    return jsonify({"alerts": collect_alerts(orders, plan, load_orders(conn, statuses=("draft",)), now.date())})
 
 
 @app.route("/schedule", methods=["GET"])
@@ -412,6 +454,40 @@ def create_order():
         {**clean, "created_at": now_iso()},
     )
     return jsonify(load_orders(conn, order_id=cursor.lastrowid)[0]), 201
+
+
+def draft_or_error(conn, order_id):
+    row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if row is None:
+        raise ApiError("Order not found.", 404)
+    if row["status"] != "draft":
+        raise ApiError("Only draft orders can be confirmed or rejected.")
+    return row
+
+
+@app.route("/orders/<int:order_id>/confirm", methods=["POST"])
+def confirm_draft(order_id):
+    """Owner confirms a draft, optionally with corrected fields; it is validated like the order form."""
+    conn = get_db()
+    row = draft_or_error(conn, order_id)
+    clean, error = validate_order_payload({**dict(row), **(request.get_json(silent=True) or {})}, date.today())
+    if error:
+        return jsonify({"error": error}), 400
+    conn.execute(
+        "UPDATE orders SET customer_name = :customer_name, cabinet_type = :cabinet_type, color = :color, "
+        "quantity = :quantity, completion_date = :completion_date, status = 'active', confirmed_at = :now "
+        "WHERE id = :id AND status = 'draft'",
+        {**clean, "now": now_iso(), "id": order_id},
+    )
+    return jsonify(load_orders(conn, order_id=order_id)[0])
+
+
+@app.route("/orders/<int:order_id>/reject", methods=["POST"])
+def reject_draft(order_id):
+    conn = get_db()
+    draft_or_error(conn, order_id)
+    conn.execute("UPDATE orders SET status = 'rejected' WHERE id = ? AND status = 'draft'", (order_id,))
+    return jsonify({"success": True})
 
 
 @app.route("/orders/<int:order_id>", methods=["DELETE"])
