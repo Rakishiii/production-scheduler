@@ -1,31 +1,37 @@
-"""Production scheduling backend with Flask."""
+"""Production monitoring backend: Flask + SQLite.
 
-import json
+People record facts (orders, absences, work events). Everything else is derived here.
+"""
+
 import os
-from datetime import datetime, timedelta
-from flask import Flask, jsonify, request
+import sqlite3
+from datetime import date, datetime, timedelta
+
+from flask import Flask, g, jsonify, request
 from flask_cors import CORS
 
-app = Flask(__name__)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+FRONTEND_DIR = os.path.join(BASE_DIR, "..", "frontend")
+
+app = Flask(__name__, static_folder=FRONTEND_DIR, static_url_path="")
+app.config["DB_PATH"] = os.environ.get("DB_PATH", os.path.join(BASE_DIR, "production.db"))
 CORS(app)
 
-# Persist orders in a local JSON file.
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-ORDERS_FILE = os.path.join(BASE_DIR, "orders.json")
-ATTENDANCE_FILE = os.path.join(BASE_DIR, "attendance.json")
-PROCESS_FLOW = [
-    {"name": "CNC Cutting", "ratio": 15},
-    {"name": "CNC Edging", "ratio": 15},
-    {"name": "CNC Routing", "ratio": 15},
-    {"name": "Assembly", "ratio": 40},
-    {"name": "Quality Assurance", "ratio": 5},
-    {"name": "Packing", "ratio": 10},
-]
-PROCESS_NAMES = [process["name"] for process in PROCESS_FLOW]
-PROCESS_RATIO_MAP = {process["name"]: process["ratio"] for process in PROCESS_FLOW}
-PROCESS_STATUS_VALUES = {"Completed", "Ongoing", "Pending"}
-MANUAL_STATUS_COMPLETED_STEP = 100.0 / max(1, len(PROCESS_FLOW))
-MANUAL_STATUS_ONGOING_STEP = MANUAL_STATUS_COMPLETED_STEP / 2.0
+# Standard hours per cabinet for each stage, in process order. Single source for
+# progress weighting and scheduling.
+STAGE_HOURS = {
+    "CNC Cutting": 1.5,
+    "CNC Edging": 1.5,
+    "CNC Routing": 1.5,
+    "Assembly": 4,
+    "Quality Assurance": 0.5,
+    "Packing": 1,
+}
+PROCESS_NAMES = list(STAGE_HOURS)
+TOTAL_STAGE_HOURS = sum(STAGE_HOURS.values())
+MIN_LEAD_DAYS = 7
+MIN_QUANTITY, MAX_QUANTITY = 3, 50
+
 RESOURCE_CATALOG = [
     {"id": "MO1", "role": "Machine Operator"},
     {"id": "MO2", "role": "Machine Operator"},
@@ -45,37 +51,288 @@ RESOURCE_CATALOG = [
     {"id": "NSH7", "role": "Non-Skilled Helper"},
     {"id": "NSH8", "role": "Non-Skilled Helper"},
 ]
-RESOURCE_ROLE_MAP = {entry["id"]: entry["role"] for entry in RESOURCE_CATALOG}
+# Inactive pseudo-worker that owns events created by the JSON migration.
+SYSTEM_WORKER = "SYSTEM"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_name TEXT NOT NULL,
+    cabinet_type TEXT NOT NULL,
+    color TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    completion_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('draft', 'active', 'rejected')),
+    source TEXT NOT NULL DEFAULT 'form',
+    created_at TEXT NOT NULL,
+    confirmed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS workers (
+    id TEXT PRIMARY KEY,
+    role TEXT NOT NULL,
+    display_name TEXT,
+    active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS attendance (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    date TEXT NOT NULL,
+    worker_id TEXT NOT NULL REFERENCES workers(id),
+    reason TEXT NOT NULL DEFAULT '',
+    UNIQUE (date, worker_id)
+);
+CREATE TABLE IF NOT EXISTS work_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL,
+    worker_id TEXT NOT NULL REFERENCES workers(id),
+    event_type TEXT NOT NULL CHECK (event_type IN ('start', 'finish')),
+    units INTEGER NOT NULL DEFAULT 0 CHECK (units >= 0),
+    timestamp TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_order ON work_events(order_id);
+CREATE INDEX IF NOT EXISTS idx_events_time ON work_events(timestamp);
+"""
+
+_initialized_paths = set()
 
 
-def load_orders():
-    """Load orders from JSON file."""
-    if os.path.exists(ORDERS_FILE):
-        with open(ORDERS_FILE, "r", encoding="utf-8-sig") as f:
-            return json.load(f)
-    return []
+def connect_db(path):
+    """Open a connection; create the schema the first time a path is used."""
+    # Autocommit mode: multi-statement writes use explicit BEGIN IMMEDIATE.
+    conn = sqlite3.connect(path, timeout=10, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    if path not in _initialized_paths:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.executescript(SCHEMA)
+        conn.executemany(
+            "INSERT OR IGNORE INTO workers (id, role, active) VALUES (?, ?, ?)",
+            [(w["id"], w["role"], 1) for w in RESOURCE_CATALOG] + [(SYSTEM_WORKER, "System", 0)],
+        )
+        _initialized_paths.add(path)
+    return conn
 
 
-def save_orders(orders):
-    """Save orders to JSON file."""
-    with open(ORDERS_FILE, "w", encoding="utf-8") as f:
-        json.dump(orders, f, indent=2)
+def get_db():
+    if "db" not in g:
+        g.db = connect_db(app.config["DB_PATH"])
+    return g.db
 
 
-def load_attendance():
-    """Load attendance records from JSON file."""
-    if os.path.exists(ATTENDANCE_FILE):
-        with open(ATTENDANCE_FILE, "r", encoding="utf-8-sig") as f:
-            data = json.load(f)
-            return data if isinstance(data, list) else []
-    return []
+@app.teardown_appcontext
+def close_db(_exc):
+    conn = g.pop("db", None)
+    if conn is not None:
+        conn.close()
 
 
-def save_attendance(records):
-    """Save attendance records to JSON file."""
-    with open(ATTENDANCE_FILE, "w", encoding="utf-8") as f:
-        json.dump(records, f, indent=2)
+def now_iso():
+    return datetime.now().isoformat(timespec="seconds")
 
+
+# ---------------------------------------------------------------------------
+# Derived progress
+# ---------------------------------------------------------------------------
+
+def stage_totals(conn, order_id):
+    """Finished units per stage for one order."""
+    rows = conn.execute(
+        "SELECT stage, SUM(units) AS units FROM work_events "
+        "WHERE order_id = ? AND event_type = 'finish' GROUP BY stage",
+        (order_id,),
+    )
+    return {row["stage"]: row["units"] for row in rows}
+
+
+def available_units(quantity, done, stage):
+    """Units that can still be finished in a stage: what the previous stage released minus what is done."""
+    index = PROCESS_NAMES.index(stage)
+    upstream = quantity if index == 0 else done.get(PROCESS_NAMES[index - 1], 0)
+    return upstream - done.get(stage, 0)
+
+
+def derive_progress(quantity, done):
+    """Return (units per stage, progress %, current stage or None when complete)."""
+    units = {stage: min(done.get(stage, 0), quantity) for stage in PROCESS_NAMES}
+    worked = sum(STAGE_HOURS[stage] * units[stage] for stage in PROCESS_NAMES)
+    progress = round(worked / (TOTAL_STAGE_HOURS * quantity) * 100, 1)
+    current = next((stage for stage in PROCESS_NAMES if units[stage] < quantity), None)
+    return units, progress, current
+
+
+def load_orders(conn, statuses=("active",), order_id=None):
+    """Orders with every derived field attached."""
+    sql = f"SELECT * FROM orders WHERE status IN ({','.join('?' * len(statuses))})"
+    params = list(statuses)
+    if order_id is not None:
+        sql += " AND id = ?"
+        params.append(order_id)
+    rows = conn.execute(sql + " ORDER BY id", params).fetchall()
+
+    done = {}
+    for row in conn.execute(
+        "SELECT order_id, stage, SUM(units) AS units FROM work_events "
+        "WHERE event_type = 'finish' GROUP BY order_id, stage"
+    ):
+        done.setdefault(row["order_id"], {})[row["stage"]] = row["units"]
+    spans = {
+        row["order_id"]: (row["first_ts"], row["last_packing_ts"])
+        for row in conn.execute(
+            "SELECT order_id, MIN(timestamp) AS first_ts, "
+            "MAX(CASE WHEN stage = 'Packing' AND event_type = 'finish' THEN timestamp END) AS last_packing_ts "
+            "FROM work_events GROUP BY order_id"
+        )
+    }
+
+    orders = []
+    for row in rows:
+        units, progress, current = derive_progress(row["quantity"], done.get(row["id"], {}))
+        first_ts, last_packing_ts = spans.get(row["id"], (None, None))
+        if row["status"] == "draft":
+            status = "Draft"
+        elif row["status"] == "rejected":
+            status = "Rejected"
+        else:
+            status = "Completed" if current is None else "In Progress"
+        orders.append({
+            "id": row["id"],
+            "customer_name": row["customer_name"],
+            "cabinet_type": row["cabinet_type"],
+            "color": row["color"],
+            "quantity": row["quantity"],
+            "completion_date": row["completion_date"],
+            "created_at": row["created_at"],
+            "source": row["source"],
+            # Derived: first recorded work, or the entry date while nothing has started.
+            "start_date": (first_ts or row["created_at"])[:10],
+            "started": first_ts is not None,
+            "stages": units,
+            "progress": progress,
+            "current_stage": current,
+            "status": status,
+            "completed_at": last_packing_ts if current is None else None,
+        })
+    return orders
+
+
+# ---------------------------------------------------------------------------
+# Facts: work events
+# ---------------------------------------------------------------------------
+
+class EventError(Exception):
+    def __init__(self, message, status=409):
+        super().__init__(message)
+        self.status = status
+
+
+def parse_whole_number(value, label):
+    try:
+        return int(str(value).strip())
+    except ValueError:
+        raise EventError(f"{label} must be a whole number.", 400) from None
+
+
+def record_event(conn, order_id, stage, worker_id, event_type, units=0, timestamp=None):
+    """Validate and store one start/finish event atomically. Returns the event id."""
+    if stage not in STAGE_HOURS:
+        raise EventError("Invalid stage.", 400)
+    if event_type not in ("start", "finish"):
+        raise EventError("event_type must be 'start' or 'finish'.", 400)
+    order_id = parse_whole_number(order_id, "order_id")
+    worker_id = str(worker_id or "").strip().upper()
+    if event_type == "finish":
+        units = parse_whole_number(units, "Units")
+        if units < 1:
+            raise EventError("Units must be at least 1.", 400)
+    else:
+        units = 0
+
+    # BEGIN IMMEDIATE takes the write lock before the check, so two tablets
+    # cannot both pass the "units available" test.
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        order = conn.execute("SELECT quantity, status FROM orders WHERE id = ?", (order_id,)).fetchone()
+        if order is None:
+            raise EventError("Order not found.", 404)
+        if order["status"] != "active":
+            raise EventError("Order is not active.")
+        if not conn.execute("SELECT 1 FROM workers WHERE id = ? AND active = 1", (worker_id,)).fetchone():
+            raise EventError("Unknown worker.", 400)
+
+        available = available_units(order["quantity"], stage_totals(conn, order_id), stage)
+        if event_type == "finish" and units > available:
+            raise EventError(f"Only {available} unit(s) of {stage} can be finished now.")
+        if event_type == "start" and available <= 0:
+            raise EventError(f"No units are ready for {stage}.")
+
+        cursor = conn.execute(
+            "INSERT INTO work_events (order_id, stage, worker_id, event_type, units, timestamp) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (order_id, stage, worker_id, event_type, units, timestamp or now_iso()),
+        )
+        conn.execute("COMMIT")
+        return cursor.lastrowid
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def delete_event(conn, event_id):
+    """Remove a mistaken event, unless a later stage already used its units."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        event = conn.execute("SELECT order_id FROM work_events WHERE id = ?", (event_id,)).fetchone()
+        if event is None:
+            raise EventError("Event not found.", 404)
+        conn.execute("DELETE FROM work_events WHERE id = ?", (event_id,))
+        done = stage_totals(conn, event["order_id"])
+        if any(done.get(later, 0) > done.get(earlier, 0)
+               for earlier, later in zip(PROCESS_NAMES, PROCESS_NAMES[1:])):
+            raise EventError("A later stage already used these units. Delete that entry first.")
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+@app.errorhandler(EventError)
+def handle_event_error(error):
+    return jsonify({"error": str(error)}), error.status
+
+
+# ---------------------------------------------------------------------------
+# Facts: orders
+# ---------------------------------------------------------------------------
+
+def validate_order_payload(payload, today):
+    """Return (clean order fields, None) or (None, error message). Shared by form and drafts."""
+    required = ["customer_name", "cabinet_type", "color", "quantity", "completion_date"]
+    if not all(str(payload.get(key) or "").strip() for key in required):
+        return None, "Missing required fields"
+    try:
+        quantity = int(str(payload["quantity"]).strip())
+    except ValueError:
+        return None, "Quantity must be a whole number."
+    if not MIN_QUANTITY <= quantity <= MAX_QUANTITY:
+        return None, f"Quantity must be between {MIN_QUANTITY} and {MAX_QUANTITY}"
+    try:
+        due = date.fromisoformat(str(payload["completion_date"]).strip())
+    except ValueError:
+        return None, "Invalid date format. Use YYYY-MM-DD."
+    if (due - today).days < MIN_LEAD_DAYS:
+        return None, f"Completion date must be at least {MIN_LEAD_DAYS} days from today."
+    return {
+        "customer_name": str(payload["customer_name"]).strip(),
+        "cabinet_type": str(payload["cabinet_type"]).strip(),
+        "color": str(payload["color"]).strip(),
+        "quantity": quantity,
+        "completion_date": due.isoformat(),
+    }, None
+
+
+# ---------------------------------------------------------------------------
+# Legacy scheduler (replaced in phase 2)
+# ---------------------------------------------------------------------------
 
 def build_absence_index(attendance_records):
     """Build date -> set(resource_id) index for absent resources."""
@@ -113,190 +370,6 @@ def has_absence_during_stage(resource_id, start_date, days_needed, absence_index
     return False
 
 
-def completed_processes_from_progress(progress):
-    """Derive completed process list from a numeric progress value."""
-    numeric = max(0, min(100, int(round(float(progress or 0)))))
-    completed = []
-    cumulative = 0
-    for process in PROCESS_FLOW:
-        cumulative += process["ratio"]
-        if numeric >= cumulative:
-            completed.append(process["name"])
-        else:
-            break
-    return completed
-
-
-def calculate_progress_from_completed(completed_processes):
-    """Calculate progress as the sum of sequentially completed process ratios."""
-    completed_set = set(completed_processes or [])
-    progress = 0
-    for process in PROCESS_FLOW:
-        if process["name"] in completed_set:
-            progress += process["ratio"]
-        else:
-            break
-    return min(100, progress)
-
-
-def clamp_percent(value, lower=0, upper=99):
-    """Clamp a numeric percentage value into a safe range."""
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
-        numeric = 0
-    return max(lower, min(upper, numeric))
-
-
-def get_next_pending_process(completed_processes):
-    """Return the next process that has not been completed yet."""
-    completed_set = set(completed_processes or [])
-    return next((name for name in PROCESS_NAMES if name not in completed_set), None)
-
-
-def normalize_order_state(order):
-    """Normalize manual completion fields and keep progress/status consistent."""
-    raw_completed = order.get("completed_processes")
-    if not isinstance(raw_completed, list):
-        was_completed = str(order.get("status", "")).strip().lower() == "completed"
-        had_full_progress = (order.get("progress") or 0) >= 100
-        raw_completed = PROCESS_NAMES[:] if (was_completed or had_full_progress) else []
-
-    allowed = set(PROCESS_NAMES)
-    completed_set = set(
-        name for name in raw_completed
-        if isinstance(name, str) and name in allowed
-    )
-
-    completed = []
-    for process in PROCESS_FLOW:
-        if process["name"] in completed_set:
-            completed.append(process["name"])
-        else:
-            break
-
-    next_process = get_next_pending_process(completed)
-    completed_progress = calculate_progress_from_completed(completed)
-    raw_active_progress = order.get("active_process_progress", 0)
-
-    if next_process is None:
-        active_progress = 0
-        progress = 100
-    else:
-        active_progress = clamp_percent(raw_active_progress)
-
-        # One-time compatibility path for legacy orders that only had numeric progress.
-        if (not isinstance(order.get("active_process_progress"), (int, float))
-                and (order.get("progress") or 0) > completed_progress):
-            stage_ratio = PROCESS_RATIO_MAP.get(next_process, 0)
-            if stage_ratio > 0:
-                inferred = ((float(order.get("progress", 0)) - completed_progress) / stage_ratio) * 100
-                active_progress = clamp_percent(inferred)
-
-        stage_ratio = PROCESS_RATIO_MAP.get(next_process, 0)
-        progress = completed_progress + (stage_ratio * (active_progress / 100.0))
-        progress = round(max(0, min(99, progress)), 2)
-
-    order["completed_processes"] = completed
-    order["active_process_progress"] = int(round(active_progress))
-    order["progress"] = progress
-    order["status"] = "Completed" if next_process is None else "In Progress"
-    return order
-
-
-def normalize_process_status_overrides(order):
-    """Keep manual process status overrides in a valid shape."""
-    raw_overrides = order.get("process_status_overrides")
-    if not isinstance(raw_overrides, dict):
-        order["process_status_overrides"] = {}
-        return True
-
-    normalized = {}
-    for process_name, status_value in raw_overrides.items():
-        if process_name not in PROCESS_NAMES:
-            continue
-        status = str(status_value or "").strip().title()
-        if status in PROCESS_STATUS_VALUES:
-            normalized[process_name] = status
-
-    changed = normalized != raw_overrides
-    order["process_status_overrides"] = normalized
-    return changed
-
-
-def apply_progress_from_status_overrides(order):
-    """Map manual process status overrides into a hybrid progress value."""
-    overrides = order.get("process_status_overrides")
-    if not isinstance(overrides, dict) or not overrides:
-        return False
-
-    previous_state = (
-        order.get("progress"),
-        order.get("status"),
-        list(order.get("completed_processes") or []),
-        order.get("active_process_progress", 0),
-    )
-
-    progress = 0.0
-    for process in PROCESS_FLOW:
-        status = str(overrides.get(process["name"], "")).strip().title()
-        if status == "Completed":
-            progress += MANUAL_STATUS_COMPLETED_STEP
-        elif status == "Ongoing":
-            progress += MANUAL_STATUS_ONGOING_STEP
-
-    progress = round(max(0.0, min(100.0, progress)), 2)
-    order["progress"] = progress
-    order["status"] = "Completed" if progress >= 100 else "In Progress"
-
-    # Keep legacy fields coherent for screens that still read these values.
-    completed_processes = []
-    for process in PROCESS_FLOW:
-        process_name = process["name"]
-        if str(overrides.get(process_name, "")).strip().title() == "Completed":
-            completed_processes.append(process_name)
-        else:
-            break
-    order["completed_processes"] = completed_processes
-
-    next_process = get_next_pending_process(completed_processes)
-    if next_process and str(overrides.get(next_process, "")).strip().title() == "Ongoing":
-        order["active_process_progress"] = int(round(clamp_percent(50)))
-    else:
-        order["active_process_progress"] = 0
-
-    current_state = (
-        order.get("progress"),
-        order.get("status"),
-        list(order.get("completed_processes") or []),
-        order.get("active_process_progress", 0),
-    )
-    return current_state != previous_state
-
-
-def sanitize_order_dates(order):
-    """Ensure each order keeps a valid non-negative date span."""
-    start_raw = str(order.get("start_date", "")).strip()
-    end_raw = str(order.get("completion_date", "")).strip()
-    try:
-        start = datetime.strptime(start_raw, "%Y-%m-%d").date()
-        end = datetime.strptime(end_raw, "%Y-%m-%d").date()
-    except ValueError:
-        return False
-
-    if end < start:
-        order["start_date"] = end.strftime("%Y-%m-%d")
-        return True
-    return False
-
-
-def calculate_priority_and_machines(days_until_completion):
-    """Determine priority and machine allocation."""
-    is_priority = days_until_completion <= 2
-    machines = 6 if is_priority else 1
-    return is_priority, machines
-
-
 def apply_priority_settings(order, today):
     """Update priority and machine allocation based on due date and completion state."""
     end = datetime.strptime(order["completion_date"], "%Y-%m-%d").date()
@@ -317,13 +390,6 @@ def apply_priority_settings(order, today):
         order["machines"] = 1
 
 
-def calculate_daily_progress(days):
-    """Calculate daily progress increment."""
-    if days <= 0:
-        return 100
-    return 100 / days
-
-
 def calculate_machine_schedule(orders, attendance_records=None):
     """Calculate resource allocation (workers and machines) for each order."""
     absence_index = build_absence_index(attendance_records or [])
@@ -334,7 +400,7 @@ def calculate_machine_schedule(orders, attendance_records=None):
         "MO2": {"name": "MO2 CNC Edging", "process": "CNC Edging", "available_until": datetime.now().date()},
         "MO3": {"name": "MO3 CNC Routing", "process": "CNC Routing", "available_until": datetime.now().date()}
     }
-    
+
     workers = {
         # Dedicated machine operators.
         "MO1": {"name": "MO1", "type": "MO1 Operator", "available_until": datetime.now().date()},
@@ -357,25 +423,25 @@ def calculate_machine_schedule(orders, attendance_records=None):
         "NSH7": {"name": "NSH7", "type": "Helper", "available_until": datetime.now().date()},
         "NSH8": {"name": "NSH8", "type": "Helper", "available_until": datetime.now().date()},
     }
-    
+
     # Process template: machine binding, labor type, and per-cabinet hours.
     processes = [
-        {"name": "CNC Cutting", "machine": "MO1", "worker_type": "MO1 Operator", "hours_per_cabinet": 1.5},
-        {"name": "CNC Edging", "machine": "MO2", "worker_type": "MO2 Operator", "hours_per_cabinet": 1.5},
-        {"name": "CNC Routing", "machine": "MO3", "worker_type": "MO3 Operator", "hours_per_cabinet": 1.5},
-        {"name": "Assembly", "machine": None, "worker_type": "Carpenter", "hours_per_cabinet": 4},
-        {"name": "Quality Assurance", "machine": None, "worker_type": "Carpenter", "hours_per_cabinet": 0.5},
-        {"name": "Packing", "machine": None, "worker_type": "Helper", "hours_per_cabinet": 1}
+        {"name": "CNC Cutting", "machine": "MO1", "worker_type": "MO1 Operator"},
+        {"name": "CNC Edging", "machine": "MO2", "worker_type": "MO2 Operator"},
+        {"name": "CNC Routing", "machine": "MO3", "worker_type": "MO3 Operator"},
+        {"name": "Assembly", "machine": None, "worker_type": "Carpenter"},
+        {"name": "Quality Assurance", "machine": None, "worker_type": "Carpenter"},
+        {"name": "Packing", "machine": None, "worker_type": "Helper"}
     ]
-    
+
     work_hours_per_day = 7
-    
+
     # Dispatch rule: priority first, then earliest due date.
     sorted_orders = sorted(orders, key=lambda x: (
         {"HIGH": 0, "MEDIUM": 1, "LOW": 2}.get(x.get("priority", "LOW"), 2),
         x.get("completion_date", "")
     ))
-    
+
     schedule = {}
     assignments = []
 
@@ -394,23 +460,23 @@ def calculate_machine_schedule(orders, attendance_records=None):
                 absence_index
             )
         return candidate_start
-    
+
     for order in sorted_orders:
         order_id = order["id"]
         order_name = f"O-{order_id}"
         quantity = order.get("quantity", 1)
         order_start = datetime.strptime(order["start_date"], "%Y-%m-%d").date()
-        
+
         order_schedule = {}
-        
+
         # Enforce fixed process sequence for each order.
         for process in processes:
             process_name = process["name"]
             machine_id = process["machine"]
             worker_type = process["worker_type"]
-            hours_needed = process["hours_per_cabinet"] * quantity
+            hours_needed = STAGE_HOURS[process_name] * quantity
             days_needed = max(1, int(hours_needed / work_hours_per_day))
-            
+
             available_workers = []
             if process_name == "Assembly":
                 # Assembly needs a team: 2 carpenters + 1 helper (duration unchanged).
@@ -472,9 +538,9 @@ def calculate_machine_schedule(orders, attendance_records=None):
 
                 available_workers = [available_worker]
                 start_date = best_start_date
-            
+
             end_date = start_date + timedelta(days=days_needed)
-            
+
             # Store stage dates for schedule visualization.
             order_schedule[process_name] = {
                 "start": start_date.strftime("%Y-%m-%d"),
@@ -483,7 +549,7 @@ def calculate_machine_schedule(orders, attendance_records=None):
                 "worker": ", ".join(available_workers),
                 "machine": machine_id if machine_id else "N/A"
             }
-            
+
             # Store flattened rows for frontend assignment table.
             assignments.append({
                 "order": order_name,
@@ -491,306 +557,136 @@ def calculate_machine_schedule(orders, attendance_records=None):
                 "worker": ", ".join(available_workers),
                 "machine": machine_id if machine_id else "N/A"
             })
-            
+
             # Reserve resources until this stage completes.
             for worker_id in available_workers:
                 workers[worker_id]["available_until"] = end_date
             if machine_id:
                 machines[machine_id]["available_until"] = end_date
-        
+
         schedule[str(order_id)] = order_schedule
-    
+
     return {"schedule": schedule, "assignments": assignments}
 
 
-def calculate_scheduled_dates(completion_date, quantity, orders):
-    """Calculate realistic start date based on machine capacity."""
-    # Standard process hours per cabinet.
-    stages = {
-        "CNC Cutting": 1.5,          # 15%
-        "CNC Edging": 1.5,           # 15%
-        "CNC Routing": 1.5,          # 15%
-        "Assembly": 4,               # 40%
-        "Quality Assurance": 0.5,    # 5%
-        "Packing": 1                 # 10%
-    }
-    
-    total_hours = sum(stages.values()) * quantity
-    machines_available = 6  # Total machines
-    work_hours_per_day = 7  # 8:00-16:00 with 12:00-13:00 break
-    
-    # Build daily machine-load map from active orders.
-    daily_capacity = {}
-    for order in orders:
-        if order.get("status") != "Completed":
-            start = datetime.strptime(order["start_date"], "%Y-%m-%d").date()
-            end = datetime.strptime(order["completion_date"], "%Y-%m-%d").date()
-            days_span = (end - start).days + 1
-            
-            for i in range(days_span):
-                day = start + timedelta(days=i)
-                day_str = day.strftime("%Y-%m-%d")
-                daily_capacity[day_str] = daily_capacity.get(day_str, 0) + order["machines"]
-    
-    # Compute candidate start from the requested due date.
-    target_end = datetime.strptime(completion_date, "%Y-%m-%d").date()
-    days_needed = max(1, int(total_hours / (machines_available * work_hours_per_day)))
-    
-    # Back-schedule from requested completion.
-    current_start = target_end - timedelta(days=days_needed)
-    current_date = datetime.now().date()
-    
-    # Prevent scheduling in the past.
-    if current_start < current_date:
-        current_start = current_date
-    
-    # Shift start earlier when daily machine capacity is exceeded.
-    machines_needed = 1
-    for i in range(days_needed):
-        check_date = (current_start + timedelta(days=i)).strftime("%Y-%m-%d")
-        used = daily_capacity.get(check_date, 0)
-        if used + machines_needed > machines_available:
-            current_start = current_start - timedelta(days=1)
-    
-    # Recompute end date after start-date adjustments.
-    actual_end = current_start + timedelta(days=days_needed)
-    
-    # Clamp end date to requested completion.
-    if actual_end > target_end:
-        actual_end = target_end
-    
-    return current_start.strftime("%Y-%m-%d"), actual_end.strftime("%Y-%m-%d")
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+
+@app.route("/")
+def index():
+    return app.send_static_file("index.html")
 
 
 @app.route("/orders", methods=["GET"])
 def get_orders():
-    """Get all orders with manual progress state, sorted by due date."""
-    orders = load_orders()
-    # Optional reference date override for deterministic runs (YYYY-MM-DD).
+    """Active and completed orders with derived progress, sorted by due date."""
     date_override = request.args.get("date")
     if date_override:
         try:
-            today = datetime.strptime(date_override, "%Y-%m-%d").date()
+            today = date.fromisoformat(date_override)
         except ValueError:
             return jsonify({"error": "Invalid date override format. Use YYYY-MM-DD."}), 400
     else:
-        today = datetime.now().date()
+        today = date.today()
 
-    orders_changed = False
+    conn = get_db()
+    orders = load_orders(conn)
     for order in orders:
-        if sanitize_order_dates(order):
-            orders_changed = True
-        if normalize_process_status_overrides(order):
-            orders_changed = True
-        if apply_progress_from_status_overrides(order):
-            orders_changed = True
-        else:
-            normalize_order_state(order)
         apply_priority_settings(order, today)
+    orders.sort(key=lambda o: o["completion_date"])
 
-    if orders_changed:
-        save_orders(orders)
-
-    # Return orders in earliest-due-date order.
-    orders.sort(key=lambda x: x["completion_date"])
-    
-    # Build schedule and assignment payloads for the frontend.
-    attendance_records = load_attendance()
-    result = calculate_machine_schedule(orders, attendance_records)
-    
+    attendance = [dict(row) for row in conn.execute("SELECT date, worker_id AS resource FROM attendance")]
+    result = calculate_machine_schedule([o for o in orders if o["status"] != "Completed"], attendance)
     return jsonify({
         "orders": orders,
         "machine_schedule": result["schedule"],
-        "assignments": result["assignments"]
+        "assignments": result["assignments"],
     })
 
 
 @app.route("/orders", methods=["POST"])
 def create_order():
-    """Create a new order."""
-    payload = request.get_json(silent=True) or {}
-    
-    # Validate required fields and quantity limits.
-    required = ["customer_name", "cabinet_type", "color", "quantity", "completion_date", "start_date"]
-    if not all(payload.get(key) for key in required):
-        return jsonify({"error": "Missing required fields"}), 400
-    
-    try:
-        qty = int(payload.get("quantity"))
-        if qty < 3 or qty > 50:
-            raise ValueError("Quantity must be between 3 and 50")
-    except (TypeError, ValueError) as e:
-        return jsonify({"error": str(e)}), 400
-
-    completion_date = str(payload["completion_date"]).strip()
-    start_date = str(payload["start_date"]).strip()
-    try:
-        start_date_obj = datetime.strptime(start_date, "%Y-%m-%d").date()
-        end_date = datetime.strptime(completion_date, "%Y-%m-%d").date()
-    except ValueError:
-        return jsonify({"error": "Invalid date format. Use YYYY-MM-DD."}), 400
-
-    if end_date < start_date_obj:
-        return jsonify({"error": "Completion date cannot be earlier than start date."}), 400
-    if (end_date - start_date_obj).days < 7:
-        return jsonify({"error": "Deadline must be at least 7 days after the start date."}), 400
-
-    # Create and persist a new order record.
-    orders = load_orders()
-    today = datetime.now().date()
-    
-    # Initialize urgency and machine count from due-date distance.
-    days_remaining = (end_date - today).days
-    
-    if days_remaining <= 7:
-        priority = "HIGH"
-        machines = 6
-    elif days_remaining <= 21:
-        priority = "MEDIUM"
-        machines = 3
-    else:
-        priority = "LOW"
-        machines = 1
-    
-    order = {
-        "id": len(orders) + 1,
-        "customer_name": payload["customer_name"],
-        "cabinet_type": payload["cabinet_type"],
-        "color": payload["color"],
-        "quantity": qty,
-        "start_date": start_date,
-        "completion_date": completion_date,
-        "status": "In Progress",
-        "progress": payload.get("progress", 0),
-        "completed_processes": payload.get("completed_processes", []),
-        "active_process_progress": payload.get("active_process_progress", 0),
-        "process_status_overrides": payload.get("process_status_overrides", {}),
-        "priority": priority,
-        "machines": machines
-    }
-    normalize_process_status_overrides(order)
-    if not apply_progress_from_status_overrides(order):
-        normalize_order_state(order)
-    apply_priority_settings(order, today)
-
-    orders.append(order)
-    save_orders(orders)
-    return jsonify(order), 201
+    clean, error = validate_order_payload(request.get_json(silent=True) or {}, date.today())
+    if error:
+        return jsonify({"error": error}), 400
+    conn = get_db()
+    cursor = conn.execute(
+        "INSERT INTO orders (customer_name, cabinet_type, color, quantity, completion_date, status, source, created_at) "
+        "VALUES (:customer_name, :cabinet_type, :color, :quantity, :completion_date, 'active', 'form', :created_at)",
+        {**clean, "created_at": now_iso()},
+    )
+    return jsonify(load_orders(conn, order_id=cursor.lastrowid)[0]), 201
 
 
 @app.route("/orders/<int:order_id>", methods=["DELETE"])
 def delete_order(order_id):
-    """Delete an order."""
-    orders = load_orders()
-    orders = [o for o in orders if o["id"] != order_id]
-    save_orders(orders)
+    deleted = get_db().execute("DELETE FROM orders WHERE id = ?", (order_id,)).rowcount
+    if not deleted:
+        return jsonify({"error": "Order not found."}), 404
     return jsonify({"success": True})
 
 
-@app.route("/orders/<int:order_id>/complete-process", methods=["POST"])
-def complete_process(order_id):
-    """Mark the next pending process as completed for an order."""
+@app.route("/events", methods=["POST"])
+def create_event():
     payload = request.get_json(silent=True) or {}
-    process_name = payload.get("process")
-    if process_name not in PROCESS_NAMES:
-        return jsonify({"error": "Invalid process name."}), 400
-
-    orders = load_orders()
-    order = next((item for item in orders if item.get("id") == order_id), None)
-    if not order:
-        return jsonify({"error": "Order not found."}), 404
-
-    normalize_order_state(order)
-    if order["status"] == "Completed":
-        return jsonify(order)
-
-    next_process = get_next_pending_process(order.get("completed_processes", []))
-    if process_name != next_process:
-        return jsonify({"error": f"Only the current task can be completed now: {next_process}."}), 409
-
-    order.setdefault("completed_processes", []).append(process_name)
-    order["active_process_progress"] = 0
-    normalize_order_state(order)
-
-    apply_priority_settings(order, datetime.now().date())
-
-    save_orders(orders)
-    return jsonify(order)
+    conn = get_db()
+    event_id = record_event(
+        conn,
+        payload.get("order_id"),
+        payload.get("stage"),
+        payload.get("worker_id"),
+        payload.get("event_type"),
+        payload.get("units", 0),
+    )
+    order = load_orders(conn, order_id=int(payload["order_id"]))[0]
+    return jsonify({"event_id": event_id, "order": order}), 201
 
 
-@app.route("/orders/<int:order_id>/update-process-progress", methods=["POST"])
-def update_process_progress(order_id):
-    """Update partial completion percent for the current process of an order."""
-    payload = request.get_json(silent=True) or {}
-    process_name = payload.get("process")
-    percent = payload.get("percent")
-
-    if process_name not in PROCESS_NAMES:
-        return jsonify({"error": "Invalid process name."}), 400
-
-    try:
-        numeric_percent = float(percent)
-    except (TypeError, ValueError):
-        return jsonify({"error": "Progress percent must be a number between 0 and 99."}), 400
-    if numeric_percent < 0 or numeric_percent > 99:
-        return jsonify({"error": "Progress percent must be between 0 and 99."}), 400
-
-    orders = load_orders()
-    order = next((item for item in orders if item.get("id") == order_id), None)
-    if not order:
-        return jsonify({"error": "Order not found."}), 404
-
-    normalize_order_state(order)
-    if order["status"] == "Completed":
-        return jsonify({"error": "Order is already completed."}), 409
-
-    next_process = get_next_pending_process(order.get("completed_processes", []))
-    if process_name != next_process:
-        return jsonify({"error": f"Only the current task can be updated now: {next_process}."}), 409
-
-    order["active_process_progress"] = int(round(clamp_percent(numeric_percent)))
-    normalize_order_state(order)
-    apply_priority_settings(order, datetime.now().date())
-    save_orders(orders)
-    return jsonify(order)
+@app.route("/events", methods=["GET"])
+def list_events():
+    """Recent events, optionally filtered by order and/or day (YYYY-MM-DD)."""
+    sql, params = "SELECT * FROM work_events WHERE 1 = 1", []
+    if request.args.get("order_id"):
+        sql += " AND order_id = ?"
+        params.append(request.args["order_id"])
+    if request.args.get("date"):
+        sql += " AND timestamp LIKE ?"
+        params.append(request.args["date"] + "%")
+    rows = get_db().execute(sql + " ORDER BY id DESC LIMIT 500", params)
+    return jsonify({"events": [dict(row) for row in rows]})
 
 
-@app.route("/orders/<int:order_id>/process-status", methods=["POST"])
-def update_process_status(order_id):
-    """Set a manual display status for one process of an order."""
-    payload = request.get_json(silent=True) or {}
-    process_name = str(payload.get("process", "")).strip()
-    status = str(payload.get("status", "")).strip().title()
+@app.route("/events/<int:event_id>", methods=["DELETE"])
+def remove_event(event_id):
+    delete_event(get_db(), event_id)
+    return jsonify({"success": True})
 
-    if process_name not in PROCESS_NAMES:
-        return jsonify({"error": "Invalid process name."}), 400
-    if status not in PROCESS_STATUS_VALUES:
-        return jsonify({"error": "Status must be Completed, Ongoing, or Pending."}), 400
 
-    orders = load_orders()
-    order = next((item for item in orders if item.get("id") == order_id), None)
-    if not order:
-        return jsonify({"error": "Order not found."}), 404
-
-    normalize_process_status_overrides(order)
-    order.setdefault("process_status_overrides", {})[process_name] = status
-    apply_progress_from_status_overrides(order)
-    apply_priority_settings(order, datetime.now().date())
-    save_orders(orders)
-    return jsonify(order)
+@app.route("/workers", methods=["GET"])
+def list_workers():
+    rows = get_db().execute("SELECT id, role, display_name FROM workers WHERE active = 1 ORDER BY rowid")
+    return jsonify({"workers": [dict(row) for row in rows]})
 
 
 @app.route("/attendance", methods=["GET"])
 def get_attendance():
-    """Return attendance records and available resources."""
-    records = load_attendance()
-    records = sorted(records, key=lambda x: (x.get("date", ""), x.get("resource", "")))
-    return jsonify({"attendance": records, "resources": RESOURCE_CATALOG})
+    """Absence records and available resources."""
+    conn = get_db()
+    records = conn.execute(
+        "SELECT a.id, a.date, a.worker_id AS resource, w.role, a.reason "
+        "FROM attendance a JOIN workers w ON w.id = a.worker_id ORDER BY a.date, a.worker_id"
+    )
+    resources = conn.execute("SELECT id, role FROM workers WHERE active = 1 ORDER BY rowid")
+    return jsonify({
+        "attendance": [dict(row) for row in records],
+        "resources": [dict(row) for row in resources],
+    })
 
 
 @app.route("/attendance", methods=["POST"])
 def create_attendance():
-    """Mark a resource absent for a specific day."""
+    """Mark a worker absent for a specific day."""
     payload = request.get_json(silent=True) or {}
     date_str = str(payload.get("date", "")).strip()
     resource = str(payload.get("resource", "")).strip().upper()
@@ -799,38 +695,30 @@ def create_attendance():
     if not date_str or not resource:
         return jsonify({"error": "Both date and resource are required."}), 400
     try:
-        datetime.strptime(date_str, "%Y-%m-%d")
+        date.fromisoformat(date_str)
     except ValueError:
         return jsonify({"error": "Invalid date format. Use YYYY-MM-DD."}), 400
 
-    if resource not in RESOURCE_ROLE_MAP:
+    conn = get_db()
+    worker = conn.execute("SELECT role FROM workers WHERE id = ? AND active = 1", (resource,)).fetchone()
+    if worker is None:
         return jsonify({"error": "Invalid resource ID."}), 400
-
-    records = load_attendance()
-    if any(item.get("date") == date_str and str(item.get("resource", "")).upper() == resource for item in records):
+    try:
+        cursor = conn.execute(
+            "INSERT INTO attendance (date, worker_id, reason) VALUES (?, ?, ?)", (date_str, resource, reason)
+        )
+    except sqlite3.IntegrityError:
         return jsonify({"error": "This resource is already marked absent on that date."}), 409
-
-    next_id = max([int(item.get("id", 0)) for item in records] + [0]) + 1
-    record = {
-        "id": next_id,
-        "date": date_str,
-        "resource": resource,
-        "role": RESOURCE_ROLE_MAP[resource],
-        "reason": reason,
-    }
-    records.append(record)
-    save_attendance(records)
-    return jsonify(record), 201
+    return jsonify({
+        "id": cursor.lastrowid, "date": date_str, "resource": resource, "role": worker["role"], "reason": reason,
+    }), 201
 
 
 @app.route("/attendance/<int:record_id>", methods=["DELETE"])
 def delete_attendance(record_id):
-    """Delete an attendance absence record by ID."""
-    records = load_attendance()
-    filtered = [item for item in records if int(item.get("id", 0)) != record_id]
-    if len(filtered) == len(records):
+    deleted = get_db().execute("DELETE FROM attendance WHERE id = ?", (record_id,)).rowcount
+    if not deleted:
         return jsonify({"error": "Attendance record not found."}), 404
-    save_attendance(filtered)
     return jsonify({"success": True})
 
 

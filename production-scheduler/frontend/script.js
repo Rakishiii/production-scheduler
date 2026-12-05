@@ -1,7 +1,6 @@
 ﻿// Production Scheduler Frontend
-// API endpoint used by the frontend. Switch to localhost for local backend runs.
-const BACKEND_URL = "https://production-scheduler-tvi9.onrender.com";
-//const BACKEND_URL = "http://127.0.0.1:5000";
+// The Flask backend serves this page, so API calls go to the same origin.
+const BACKEND_URL = "";
 
 let globalMachineSchedule = {};
 let globalAssignments = [];
@@ -84,7 +83,6 @@ const WORKDAY_END_MINUTES = 16 * 60; // 16:00
 const WORKDAY_MORNING_MINUTES = WORKDAY_LUNCH_START_MINUTES - WORKDAY_START_MINUTES; // 4 hours
 const WORKDAY_AFTERNOON_MINUTES = WORKDAY_END_MINUTES - WORKDAY_LUNCH_END_MINUTES; // 3 hours
 const WORKDAY_MINUTES = WORKDAY_MORNING_MINUTES + WORKDAY_AFTERNOON_MINUTES; // 7 productive hours
-const PROCESS_STATUS_OPTIONS = ["Completed", "Ongoing", "Pending"];
 const PROCESS_HOURS_PER_CABINET = {
   "CNC Cutting": 1.5,
   "CNC Edging": 1.5,
@@ -93,8 +91,6 @@ const PROCESS_HOURS_PER_CABINET = {
   "Quality Assurance": 0.5,
   Packing: 1,
 };
-const MANUAL_STATUS_COMPLETED_STEP = 100 / Math.max(1, PROCESS_FLOW.length);
-const MANUAL_STATUS_ONGOING_STEP = MANUAL_STATUS_COMPLETED_STEP / 2;
 
 function parseDate(value) {
   if (!value) {
@@ -256,21 +252,13 @@ function buildGlobalProcessTimeMap(focusOrderId = null) {
     const baseDurationMinutes = Math.max(1, Math.round(hoursPerCabinet * qty * 60));
 
     const stageProgress = getProcessProgressPercent(order, processName);
-    const manualStatus = String(order?.process_status_overrides?.[processName] || "").trim().toLowerCase();
-    const explicitCompleted = Array.isArray(order?.completed_processes)
-      && order.completed_processes.includes(processName);
-
-    if (!isFocusOrder && (manualStatus === "completed" || explicitCompleted || stageProgress >= 100)) {
+    if (!isFocusOrder && stageProgress >= 100) {
       return;
     }
 
     let remainingFraction = 1;
-    if (!isFocusOrder) {
-      if (manualStatus === "ongoing") {
-        remainingFraction = 0.5;
-      } else if (stageProgress > 0) {
-        remainingFraction = Math.max(0.01, 1 - (stageProgress / 100));
-      }
+    if (!isFocusOrder && stageProgress > 0) {
+      remainingFraction = Math.max(0.01, 1 - (stageProgress / 100));
     }
 
     const durationMinutes = Math.max(1, Math.round(baseDurationMinutes * remainingFraction));
@@ -406,121 +394,20 @@ function getNextPendingProcess(order) {
   return getProgressSnapshot(order).nextProcessName;
 }
 
-function getProcessProgressPercent(orderOrProgress, processName) {
-  if (orderOrProgress && typeof orderOrProgress === "object") {
-    const overrides = orderOrProgress.process_status_overrides;
-    if (overrides && typeof overrides === "object" && Object.keys(overrides).length > 0) {
-      const manualStatus = String(overrides[processName] || "").trim().toLowerCase();
-      if (manualStatus === "completed") {
-        return 100;
-      }
-      if (manualStatus === "ongoing") {
-        return 50;
-      }
-      return 0;
-    }
-  }
-
-  const stage = getProcessRange(processName);
-  if (!stage) {
-    return 0;
-  }
-
-  const progress = Number(
-    typeof orderOrProgress === "object" ? getNormalizedProgress(orderOrProgress) : orderOrProgress
-  ) || 0;
-  if (progress <= stage.start) {
-    return 0;
-  }
-  if (progress >= stage.end) {
-    return 100;
-  }
-
-  const span = stage.end - stage.start;
-  if (span <= 0) {
-    return 0;
-  }
-  return ((progress - stage.start) / span) * 100;
+// Stage completion from the backend's finished-unit counts.
+function getProcessProgressPercent(order, processName) {
+  const qty = Number(order?.quantity) || 0;
+  const done = Number(order?.stages?.[processName]) || 0;
+  return qty ? Math.min(100, (done / qty) * 100) : 0;
 }
 
 function isStatusCompleted(order) {
   return String(order?.status || "").toLowerCase() === "completed";
 }
 
-function calculateDateProgress(order) {
-  const start = parseDate(order?.start_date);
-  const end = parseDate(order?.completion_date);
-  if (!start || !end) {
-    return null;
-  }
-
-  const referenceDate = parseDate(demoDateInput?.value) || parseDate(new Date());
-  const msPerDay = 1000 * 60 * 60 * 24;
-  const totalDays = Math.floor((end - start) / msPerDay);
-  const elapsedDays = Math.floor((referenceDate - start) / msPerDay);
-
-  if (elapsedDays >= totalDays) {
-    return 100;
-  }
-  if (elapsedDays <= 0) {
-    return 0;
-  }
-  if (totalDays <= 0) {
-    return 100;
-  }
-  return Math.min(100, (100 / totalDays) * elapsedDays);
-}
-
-function calculateManualStatusProgress(order) {
-  const overrides = order?.process_status_overrides;
-  if (!overrides || typeof overrides !== "object") {
-    return null;
-  }
-
-  const hasManualStatuses = PROCESS_FLOW.some((process) => (
-    typeof overrides[process.name] === "string" && overrides[process.name].trim()
-  ));
-  if (!hasManualStatuses) {
-    return null;
-  }
-
-  let progress = 0;
-  PROCESS_FLOW.forEach((process) => {
-    const status = String(overrides[process.name] || "").trim().toLowerCase();
-    if (status === "completed") {
-      progress += MANUAL_STATUS_COMPLETED_STEP;
-    } else if (status === "ongoing") {
-      progress += MANUAL_STATUS_ONGOING_STEP;
-    }
-  });
-
-  return Math.max(0, Math.min(100, Number(progress.toFixed(2))));
-}
-
+// Progress is derived by the backend from work events.
 function getNormalizedProgress(order) {
-  if (isStatusCompleted(order)) {
-    return 100;
-  }
-
-  const dateProgress = calculateDateProgress(order);
-  const manualStatusProgress = calculateManualStatusProgress(order);
-
-  if (dateProgress !== null && manualStatusProgress !== null) {
-    return Math.max(
-      0,
-      Math.min(100, Math.max(Number(dateProgress) || 0, Number(manualStatusProgress) || 0))
-    );
-  }
-
-  if (dateProgress !== null) {
-    return Math.max(0, Math.min(100, Number(dateProgress) || 0));
-  }
-
-  if (manualStatusProgress !== null) {
-    return Math.max(0, Math.min(100, Number(manualStatusProgress) || 0));
-  }
-
-  return Math.max(0, Math.min(99, Number(order?.progress) || 0));
+  return Math.max(0, Math.min(100, Number(order?.progress) || 0));
 }
 
 function isCompleted(order) {
@@ -1023,8 +910,7 @@ function renderTodayOperationsSummary(orders) {
       return;
     }
 
-    const progress = getNormalizedProgress(order);
-    const fallbackProcess = getCurrentProcessFromProgress(progress);
+    const fallbackProcess = order.current_stage;
     if (!fallbackProcess) {
       return;
     }
@@ -1593,36 +1479,6 @@ async function deleteOrder(id) {
   }
 }
 
-async function updateProcessStatus(orderId, processName, status) {
-  try {
-    const response = await fetch(`${BACKEND_URL}/orders/${orderId}/process-status`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ process: processName, status }),
-    });
-
-    if (!response.ok) {
-      let errorMessage = "Failed to update process status.";
-      try {
-        const payload = await response.json();
-        if (payload?.error) {
-          errorMessage = payload.error;
-        }
-      } catch (_ignored) {
-        // Keep fallback message.
-      }
-      throw new Error(errorMessage);
-    }
-
-    await loadOrders();
-    openProjectView(orderId, { scroll: false });
-  } catch (error) {
-    alert(error.message || "Failed to update process status.");
-  }
-}
-
-window.updateProcessStatus = updateProcessStatus;
-
 function openProjectView(orderId, options = {}) {
   if (!projectView || !timelineSteps || !projectSubtitle) {
     return;
@@ -1767,21 +1623,7 @@ function openProjectView(orderId, options = {}) {
     };
   });
 
-  const statusOverrides = (
-    order && typeof order.process_status_overrides === "object" && order.process_status_overrides
-      ? order.process_status_overrides
-      : {}
-  );
-  const hasManualStatusOverrides = Object.keys(statusOverrides).length > 0;
-
   const getProcessStatus = (processName) => {
-    const manualStatus = String(statusOverrides?.[processName] || "").trim();
-    if (hasManualStatusOverrides) {
-      const normalizedManualStatus = PROCESS_STATUS_OPTIONS.includes(manualStatus) ? manualStatus : "Pending";
-      const style = getStatusStyle(normalizedManualStatus);
-      return { status: normalizedManualStatus, color: style.color, textColor: style.textColor };
-    }
-
     const processProgress = getProcessProgressPercent(order, processName);
     if (processProgress >= 100) {
       return { status: "Completed", color: "#7B542F", textColor: "#ffffff" };
@@ -1822,10 +1664,7 @@ function openProjectView(orderId, options = {}) {
         endInfo = formatWorkMinute(processStartOffset + durationMinutes);
         scheduleCursor = Math.max(scheduleCursor, processStartOffset + durationMinutes);
       }
-      const escapedProcess = assignment.process.replace(/'/g, "\\'");
-      const statusOptions = PROCESS_STATUS_OPTIONS.map((option) => (
-        `<option value="${option}" ${option === statusInfo.status ? "selected" : ""}>${option}</option>`
-      )).join("");
+      const unitsDone = Number(order?.stages?.[assignment.process]) || 0;
 
       return `
         <tr style="background: #FFFBF3;">
@@ -1834,13 +1673,12 @@ function openProjectView(orderId, options = {}) {
           <td class="p-2" style="color: #7B542F; border: 1px solid #FFCF71;">${endInfo.label}</td>
           <td class="p-2" style="color: #7B542F; border: 1px solid #FFCF71;">${formatAssignedResource(assignment)}</td>
           <td class="p-2 text-center" style="border: 1px solid #FFCF71;">
-            <select
-              onchange="updateProcessStatus(${order.id}, '${escapedProcess}', this.value)"
-              class="px-2 py-1 rounded text-xs font-semibold focus:outline-none focus:ring-2"
-              style="border: 1px solid #FFCF71; background: ${statusInfo.color}; color: ${statusInfo.textColor}; --tw-ring-color: #FF9D00;"
+            <span
+              class="inline-block px-2 py-1 rounded text-xs font-semibold"
+              style="background: ${statusInfo.color}; color: ${statusInfo.textColor};"
             >
-              ${statusOptions}
-            </select>
+              ${statusInfo.status} (${unitsDone}/${order.quantity})
+            </span>
           </td>
         </tr>
       `;
