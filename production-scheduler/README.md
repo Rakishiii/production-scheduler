@@ -141,15 +141,13 @@ In n8n: **Credentials → Add credential → Header Auth**, twice. Use these exa
 
 Create the two credentials first: the import links the workflows to them by name.
 
-With Docker (from `production-scheduler
-8n`):
+With Docker (from `production-scheduler\n8n`):
 
 ```powershell
 docker compose exec n8n n8n import:workflow --separate --input=/workflows
 ```
 
-Without Docker (from `production-scheduler
-8n`, in a second window while n8n runs):
+Without Docker (from `production-scheduler\n8n`, in a second window while n8n runs):
 
 ```powershell
 npx --yes n8n@2.50.7 import:workflow --separate --input=workflows
