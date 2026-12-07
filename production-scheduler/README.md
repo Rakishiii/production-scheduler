@@ -12,7 +12,7 @@ People record only facts:
 
 Everything else is calculated from those facts by the Python backend: progress, current stage, the plan, who does what, projected finish, late and at-risk flags, priority and the dashboard numbers. Nothing is typed in by hand, so nothing can drift out of date.
 
-- **Stages**: CNC Cutting, CNC Edging, CNC Routing, Assembly, Quality Assurance, Packing. Standard hours per cabinet: 1.5, 1.5, 1.5, 4, 0.5, 1. A stage can never have more units done than the stage before it.
+- **Stages**: CNC Cutting, CNC Edging, CNC Routing, Assembly, Quality Assurance, Packing. Hours per cabinet come from the time study (Tall 6.70, Hanging 8.46, Shelves 5.84), split over the stages 15/15/15/40/5/10%. A stage can never have more units done than the stage before it.
 - **Progress**: units done per stage, weighted by those hours. An order is complete when all its units are packed.
 - **Plan**: recalculated on every request. Machine operators run the CNC machines (MO1 Cutting, MO2 Edging, MO3 Routing; another operator covers a machine only when its operator is absent), carpenters do Assembly and QA, helpers do Packing. Earliest due date first. Working time Monday to Saturday, 08:00–12:00 and 13:00–16:00. Absent workers get no work that day.
 - **Priority** comes from slack (days between projected finish and due date): high under 1 day, medium under 3, low otherwise.
@@ -45,6 +45,7 @@ production-scheduler/
     app.py            Flask app: storage, derived progress, API
     scheduler.py      the planner (pure Python, no database)
     migrate_json.py   one-time import of the old orders.json / attendance.json
+    backup.py         daily database copy (run by the BACabinet Backup task)
     test_*.py         tests (pytest)
     production.db     SQLite database (created on first start, not in git)
   frontend/
@@ -56,6 +57,7 @@ production-scheduler/
     start-n8n.ps1          n8n without Docker
     .env.example           n8n settings
     workflows/             the four workflows to import
+  setup-autostart.ps1 start on logon + daily backup (Windows scheduled tasks)
   .env.example        Flask settings (API_TOKEN)
 ```
 
@@ -165,6 +167,36 @@ Refresh the n8n page. You can also use **Import from File** in the editor; then 
 Test each one with **Execute workflow**, then switch it to **Active**. (Alerts and questions remember where they stopped only while active.)
 
 If the app is not answering when a report is due, the owner gets a "production app is not answering" message instead.
+
+## 7. Start on boot and back up daily
+
+Run once on the shop PC (again after creating `n8n\.env`, so n8n is included):
+
+```powershell
+cd production-scheduler
+powershell -ExecutionPolicy Bypass -File setup-autostart.ps1
+```
+
+It registers three Windows scheduled tasks for the signed-in user:
+
+| Task | When | What |
+| --- | --- | --- |
+| `BACabinet App` | at logon | Starts the app, restarts it if it crashes |
+| `BACabinet n8n` | at logon | Starts n8n (only if `n8n\.env` exists) |
+| `BACabinet Backup` | daily 17:00, or at the next logon if the PC was off | Copies the database to `backups\production-<date>.db` and keeps the newest 30 |
+
+The tasks start at **logon**, so set the shop PC to sign in automatically after a restart (for example with Sysinternals Autologon). Output goes to `production-scheduler\logs`.
+
+**Put the backups on another disk.** A copy on the same disk is lost with it. Add this to `production-scheduler\.env`, pointing at a USB drive or a synced cloud folder:
+
+```
+BACKUP_DIR=D:\BACabinet-backups
+# BACKUP_KEEP=30
+```
+
+To restore: stop the `BACabinet App` task, copy a backup over `backend\production.db`, delete `production.db-wal` and `production.db-shm` if present, then start the task again.
+
+To remove the tasks: `Get-ScheduledTask -TaskName "BACabinet*" | Unregister-ScheduledTask -Confirm:$false`
 
 ## API
 

@@ -4,3 +4,5 @@ __pycache__/
 .pytest_cache/
 .env
 production-scheduler/backend/production.db*
+production-scheduler/backups/
+production-scheduler/logs/
