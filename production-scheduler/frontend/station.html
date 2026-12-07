@@ -33,10 +33,10 @@
       /* Worker view */
       .worker-head { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.5rem; }
       .worker-head h1 { font-size: 2.25rem; }
-      .worker-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 2rem; align-items: start; }
+      .worker-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 2rem; align-items: start; }
       @media (max-width: 900px) { .worker-layout { grid-template-columns: 1fr; } }
 
-      .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: 0.75rem; }
+      .section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.35rem 1rem; margin-bottom: 0.75rem; }
 
       .notice {
         padding: 1rem 1.25rem; margin-bottom: 1.25rem;
@@ -45,23 +45,27 @@
       .empty { padding: 1.5rem 1.25rem; border: 1px dashed var(--line-strong); border-radius: var(--r); color: var(--ink-soft); }
 
       .tasks { display: flex; flex-direction: column; gap: 0.75rem; }
+      /* Planned time on the left, like a day sheet; the task being worked on gets a walnut outline. */
       .task {
-        padding: 1.1rem 1.25rem 1.25rem;
-        background: var(--panel);
-        border: 1px solid var(--line);
-        border-radius: var(--r);
+        display: grid; grid-template-columns: 6.5rem minmax(0, 1fr);
+        background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden;
       }
-      /* A task being worked on gets a full walnut outline. */
-      .task:not(.idle) { border-color: var(--walnut); box-shadow: inset 0 0 0 1px var(--walnut); }
-      .task-top { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-      .task-order { display: flex; align-items: baseline; gap: 0.85rem; flex-wrap: wrap; }
-      .task-order h3 { font-size: 1.45rem; }
-      .task-order span { color: var(--ink-soft); }
-      .task-stage { font-family: var(--font-tight); font-size: 1.3rem; font-weight: 600; color: var(--walnut); }
-      .task-meta { display: flex; gap: 1.25rem; flex-wrap: wrap; margin: 0.4rem 0 0.9rem; color: var(--ink-soft); font-size: 0.95rem; }
-      .task-meta .running { color: var(--ok); font-weight: 600; }
-      .task-track { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.1rem; }
+      .task.running { border-color: var(--walnut); box-shadow: inset 0 0 0 1px var(--walnut); }
+      .task-time { display: flex; flex-direction: column; gap: 0.1rem; padding: 1rem 0.9rem; background: #f7f7f4; border-right: 1px solid var(--line); font-size: 0.85rem; color: var(--ink-soft); }
+      .task-time b { font-family: var(--font-tight); font-size: 1.45rem; font-weight: 600; color: var(--ink); line-height: 1.1; }
+      .task.running .task-time { background: color-mix(in srgb, var(--walnut) 8%, #fff); }
+      .task-body { padding: 0.9rem 1.25rem 1rem; min-width: 0; }
+      .task-top { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem 1rem; flex-wrap: wrap; }
+      .task-top h3 { font-size: 1.4rem; }
+      .task-stage { margin-left: 0.4rem; color: var(--walnut); }
+      .task-sub { margin: 0.2rem 0 0.75rem; color: var(--ink-soft); font-size: 0.95rem; }
+      .status { display: inline-block; padding: 0.15rem 0.55rem; border-radius: var(--r-sm); font-size: 0.9rem; font-weight: 600; background: color-mix(in srgb, currentColor 10%, transparent); }
+      .task-track { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.9rem; }
       .task-track p { font-size: 0.95rem; }
+      @media (max-width: 600px) {
+        .task { grid-template-columns: 1fr; }
+        .task-time { flex-direction: row; align-items: baseline; gap: 0.6rem; border-right: 0; border-bottom: 1px solid var(--line); padding: 0.6rem 1rem; }
+      }
 
       .task-actions { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
       .task-actions .spacer { flex: 1; }
@@ -75,11 +79,15 @@
       details.more summary span { font-family: var(--font); font-size: 0.95rem; font-weight: 400; color: var(--ink-soft); margin-left: 0.5rem; }
       details.more .tasks { margin-top: 0.75rem; }
 
-      .entries { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
-      .entries li { display: grid; grid-template-columns: 3.25rem 1fr auto; gap: 0.5rem; align-items: center; padding: 0.6rem 0; border-bottom: 1px solid var(--line); font-size: 0.95rem; }
+      .entries { list-style: none; margin: 0; padding: 0; }
+      .entries li { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; padding: 0.55rem 0.75rem 0.55rem 1.25rem; border-top: 1px solid var(--line); font-size: 0.95rem; }
+      .entries li.none { display: block; padding: 0.25rem 1.25rem 1.25rem; border-top: 0; color: var(--ink-soft); }
       .entries time { font-family: var(--font-tight); font-weight: 600; }
+      .entries .sub { display: block; font-size: 0.85rem; color: var(--ink-soft); }
       .entries .btn-quiet { min-height: 40px; font-size: 0.9rem; }
       .entries .btn-quiet.confirm { color: var(--late); border-color: var(--late); }
+      .entries-more { padding: 0.25rem 0.75rem 0.75rem; border-top: 1px solid var(--line); }
+      .entries-more:empty { display: none; }
     </style>
   </head>
   <body>
@@ -123,8 +131,11 @@
             </details>
           </div>
           <aside>
-            <div class="section-head"><h2>Your entries today</h2></div>
-            <ul id="entries" class="entries"></ul>
+            <div class="panel">
+              <div class="panel-head"><h2>Your entries today</h2><p id="entriesSummary" class="muted"></p></div>
+              <ul id="entries" class="entries"></ul>
+              <div id="entriesMore" class="entries-more"></div>
+            </div>
           </aside>
         </div>
       </section>

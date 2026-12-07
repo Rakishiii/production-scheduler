@@ -2,8 +2,9 @@
 // The selected worker lives in the URL hash (#C2) so each tablet can be bookmarked to one person.
 
 const REFRESH_MS = 60_000;
+const ENTRIES_SHOWN = 8;
 
-const state = { workers: [], plan: null, orders: new Map(), events: [], amounts: new Map(), busy: false };
+const state = { workers: [], plan: null, orders: new Map(), events: [], amounts: new Map(), busy: false, showAllEntries: false };
 
 const $ = (id) => document.getElementById(id);
 const key = (orderId, stage) => `${orderId}|${stage}`;
@@ -45,7 +46,9 @@ function renderPicker() {
           const planned = state.plan.workers[w.id];
           const absent = planned?.absent;
           const count = planned?.tasks.length || 0;
-          const note = absent ? "Absent today" : count ? `${count} task${count > 1 ? "s" : ""} planned` : "Nothing planned";
+          const first = planned?.tasks[0];
+          const note = absent ? "Absent" : count
+            ? `${plural(count, "task")}, first at ${planTime(first.start, localDateKey())}` : "Nothing planned";
           return `<button type="button" class="name-btn${absent ? " absent" : ""}" data-worker="${escapeHtml(w.id)}">
             <strong>${escapeHtml(workerName(w))}</strong><small>${note}</small></button>`;
         }).join("")}
@@ -103,53 +106,56 @@ function taskCard(order, stage, planned) {
   state.amounts.set(k, amount);
   const last = lastEvent(order.id, stage);
   const running = last?.event_type === "start";
-  const due = order.at_risk ? `<span class="tag tag-late">Due ${escapeHtml(order.completion_date)}, behind plan</span>`
-                            : `<span>Due ${escapeHtml(order.completion_date)}</span>`;
+  const planDay = state.plan.plan_date;
+  const time = planned
+    ? `<b>${planTime(planned.start, planDay)}</b><span>to ${planTime(planned.end, planDay)}</span><span>${plural(planned.units, "unit")}</span>`
+    : `<b>Any time</b><span>Not in your plan</span>`;
   return `
-    <article class="task${running ? "" : " idle"}" data-order="${order.id}" data-stage="${escapeHtml(stage)}">
-      <div class="task-top">
-        <div class="task-order">
-          <h3>Order ${order.id}</h3>
-          <span>${escapeHtml(order.customer_name)}</span>
-          <span>${escapeHtml(order.cabinet_type)}</span>
-          <span>${colorLabel(order.color)}</span>
+    <article class="task${running ? " running" : ""}" data-order="${order.id}" data-stage="${escapeHtml(stage)}">
+      <div class="task-time">${time}</div>
+      <div class="task-body">
+        <div class="task-top">
+          <h3>Order ${order.id} <span class="task-stage">${escapeHtml(stage)}</span></h3>
+          ${running ? `<span class="status tag-ok">Working since ${clockTime(last.timestamp)}</span>`
+            : order.at_risk ? `<span class="status tag-late">Behind plan</span>` : ""}
         </div>
-        <div class="task-stage">${escapeHtml(stage)}</div>
-      </div>
-      <div class="task-meta">
-        ${planned ? `<span>Planned ${planTime(planned.start, state.plan.plan_date)} to ${planTime(planned.end, state.plan.plan_date)}, ${planned.units} unit${planned.units > 1 ? "s" : ""}</span>` : `<span>Not in your plan</span>`}
-        ${due}
-        ${running ? `<span class="running">Working since ${clockTime(last.timestamp)}</span>` : ""}
-      </div>
-      <div class="task-track">
-        ${unitTrack(order, stage)}
-        <p>${order.stages[stage] || 0} of ${order.quantity} done, <strong>${ready} ready</strong></p>
-      </div>
-      <div class="task-actions">
-        <button type="button" class="btn" data-action="start" ${ready > 0 && !running ? "" : "disabled"}>${running ? "Started" : "Start"}</button>
-        <span class="spacer"></span>
-        <div class="stepper" role="group" aria-label="Units finished">
-          <button type="button" data-action="less" aria-label="One less" ${amount <= 1 ? "disabled" : ""}>&minus;</button>
-          <output aria-live="polite">${amount}</output>
-          <button type="button" data-action="more" aria-label="One more" ${amount >= ready ? "disabled" : ""}>+</button>
+        <p class="task-sub">${escapeHtml(order.customer_name)}, ${escapeHtml(order.cabinet_type)}, ${colorLabel(order.color)}. Due ${shortDate(order.completion_date)}</p>
+        <div class="task-track">
+          ${unitTrack(order, stage)}
+          <p>${order.stages[stage] || 0} of ${order.quantity} done, <strong>${ready} ready</strong></p>
         </div>
-        <button type="button" class="btn btn-primary" data-action="finish" ${ready > 0 ? "" : "disabled"}>
-          Record ${amount} finished
-        </button>
+        <div class="task-actions">
+          <button type="button" class="btn" data-action="start" ${ready > 0 && !running ? "" : "disabled"}>${running ? "Started" : "Start"}</button>
+          <span class="spacer"></span>
+          <div class="stepper" role="group" aria-label="Units finished">
+            <button type="button" data-action="less" aria-label="One less" ${amount <= 1 ? "disabled" : ""}>&minus;</button>
+            <output aria-live="polite">${amount}</output>
+            <button type="button" data-action="more" aria-label="One more" ${amount >= ready ? "disabled" : ""}>+</button>
+          </div>
+          <button type="button" class="btn btn-primary" data-action="finish" ${ready > 0 ? "" : "disabled"}>
+            Record ${amount} finished
+          </button>
+        </div>
       </div>
     </article>`;
 }
 
 function renderEntries() {
-  $("entries").innerHTML = state.events.length
-    ? state.events.map((e) => {
-        const what = e.event_type === "start"
-          ? `Started ${escapeHtml(e.stage)}, order ${e.order_id}`
-          : `Finished ${e.units} &times; ${escapeHtml(e.stage)}, order ${e.order_id}`;
-        return `<li><time>${clockTime(e.timestamp)}</time><span>${what}</span>
+  const finished = state.events.filter((e) => e.event_type === "finish").reduce((n, e) => n + e.units, 0);
+  $("entriesSummary").textContent = state.events.length
+    ? `${plural(finished, "unit")} finished, ${state.events.length} ${state.events.length === 1 ? "entry" : "entries"}`
+    : "";
+  const shown = state.showAllEntries ? state.events : state.events.slice(0, ENTRIES_SHOWN);
+  $("entries").innerHTML = shown.length
+    ? shown.map((e) => {
+        const what = e.event_type === "start" ? "Started" : `${e.units} finished`;
+        return `<li><time>${clockTime(e.timestamp)}</time><span>${escapeHtml(e.stage)}<span class="sub">${what}, order ${e.order_id}</span></span>
           <button type="button" class="btn btn-quiet" data-undo="${e.id}">Undo</button></li>`;
       }).join("")
-    : `<li><span></span><span class="muted">Nothing recorded yet today.</span><span></span></li>`;
+    : `<li class="none">Nothing recorded yet today.</li>`;
+  const hidden = state.events.length - shown.length;
+  $("entriesMore").innerHTML = hidden > 0
+    ? `<button type="button" class="btn btn-quiet" data-show-entries>Show ${hidden} older ${hidden === 1 ? "entry" : "entries"}</button>` : "";
 }
 
 async function act(fn, success) {
@@ -177,6 +183,12 @@ document.addEventListener("click", (event) => {
   const pick = event.target.closest("[data-worker]");
   if (pick) {
     location.hash = encodeURIComponent(pick.dataset.worker);
+    return;
+  }
+
+  if (event.target.closest("[data-show-entries]")) {
+    state.showAllEntries = true;
+    renderEntries();
     return;
   }
 
@@ -226,6 +238,7 @@ $("switchWorker").addEventListener("click", () => {
 
 window.addEventListener("hashchange", () => {
   state.amounts.clear();
+  state.showAllEntries = false;
   load().catch((error) => showToast(error.message, true));
 });
 
