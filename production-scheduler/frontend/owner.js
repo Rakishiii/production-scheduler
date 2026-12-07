@@ -2,13 +2,18 @@
 // Everything shown is derived by the backend; this file only renders it and sends the owner's facts.
 
 const REFRESH_MS = 60_000;
-const ALERTS_SHOWN = 6;
+const ALERTS_SHOWN = 5;
 const STAGE_SHORT = {
   "CNC Cutting": "Cutting", "CNC Edging": "Edging", "CNC Routing": "Routing",
   "Assembly": "Assembly", "Quality Assurance": "QA", "Packing": "Packing",
 };
 const ALERT_LABEL = {
   late: "Late", unplanned: "No plan", unassigned: "No worker", tight: "Tight", absent: "Absent", drafts: "Drafts",
+};
+const GROUP_MESSAGE = {
+  late: "{n} orders will miss their due date.",
+  tight: "{n} orders have less than 3 days to spare.",
+  unplanned: "{n} orders cannot be planned.",
 };
 const SEVERITY_CLASS = { high: "tag-late", medium: "tag-warn", info: "muted" };
 
@@ -43,11 +48,12 @@ function render() {
   const { view, id } = route();
   document.querySelectorAll(".view").forEach((el) => { el.hidden = el.id !== `view-${view}`; });
   const navTarget = view === "order" ? "orders" : view;
-  document.querySelectorAll(".topbar nav a").forEach((a) => {
+  document.querySelectorAll(".sidenav nav a").forEach((a) => {
     if (a.getAttribute("href") === `#${navTarget}`) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
   if (!state.loaded) return;
+  renderCounts();
   const views = {
     overview: renderOverview,
     orders: () => { $("ordersTable").innerHTML = ordersTable(openOrders()); },
@@ -61,6 +67,21 @@ function render() {
 
 const openOrders = () => state.orders.filter((o) => o.status === "In Progress");
 
+function renderCounts() {
+  const open = openOrders();
+  const setCount = (id, n, title, alarm = false) => {
+    $(id).textContent = n || "";
+    $(id).title = n ? title : "";
+    $(id).classList.toggle("alarm", alarm);
+  };
+  const behind = open.filter((o) => o.at_risk).length;
+  setCount("countOrders", open.length, `${plural(open.length, "order")} in production, ${behind} behind plan`, behind > 0);
+  const absent = state.attendance.filter((a) => a.date === localDateKey()).length;
+  setCount("countAbsent", absent, `${plural(absent, "worker")} absent today`);
+  const done = state.orders.filter((o) => o.status === "Completed").length;
+  setCount("countHistory", done, `${plural(done, "completed order")}`);
+}
+
 // --- shared pieces -----------------------------------------------------------
 
 function orderStatus(order) {
@@ -71,44 +92,41 @@ function orderStatus(order) {
   return ["On track", "tag-ok"];
 }
 
-function projectedCell(order) {
-  if (!order.projected_finish) return `<span class="muted">No plan</span>`;
-  const late = dayDiff(order.completion_date, order.projected_finish);
-  const delta = late > 0 ? ` <span class="tag-late">+${plural(late, "day")}</span>` : "";
-  return `${shortDate(order.projected_finish)}${delta}`;
-}
-
-function stageCell(order, stage) {
-  const done = order.stages[stage] || 0;
-  const ready = readyUnits(order, stage);
+/** Six segments, one per stage: done (walnut) and ready (oak) as a share of the order. */
+function stageStrip(order) {
   const pct = (n) => (n / order.quantity) * 100;
-  return `<td class="stage-cell${done === order.quantity ? " complete" : ""}">
-    <b>${done}/${order.quantity}</b>
-    <div class="stage-bar" title="${done} done, ${ready} ready"><span style="width:${pct(done)}%"></span><span style="width:${pct(ready)}%"></span></div>
-  </td>`;
+  const current = STAGES.find((s) => (order.stages[s] || 0) < order.quantity);
+  const label = current
+    ? `${STAGE_SHORT[current]} <span class="muted">${order.stages[current] || 0} of ${order.quantity}</span>`
+    : "All stages done";
+  return `<div class="strip-label">${label}</div>
+    <div class="strip">${STAGES.map((s) => {
+      const done = order.stages[s] || 0;
+      const ready = readyUnits(order, s);
+      return `<span title="${escapeHtml(s)}: ${done} of ${order.quantity} done, ${ready} ready"><i style="width:${pct(done)}%"></i><b style="width:${pct(ready)}%"></b></span>`;
+    }).join("")}</div>`;
 }
 
 function ordersTable(orders) {
   if (!orders.length) {
     return `<p class="empty" style="margin: 0 1.25rem 1.25rem">No orders in production. Add one on the Orders page.</p>`;
   }
-  return `<table class="data">
+  return `<table class="data orders">
     <thead><tr>
-      <th>Order</th><th>Customer</th><th>Cabinet</th><th class="num">Qty</th>
-      ${STAGES.map((s) => `<th>${STAGE_SHORT[s]}</th>`).join("")}
+      <th>Order</th><th>Cabinet</th><th class="num">Qty</th><th>Stage</th>
       <th>Due</th><th>Projected finish</th><th>Status</th>
     </tr></thead>
     <tbody>${orders.map((o) => {
       const [label, cls] = orderStatus(o);
+      const late = o.projected_finish ? dayDiff(o.completion_date, o.projected_finish) : 0;
       return `<tr class="link" data-href="#order/${o.id}">
-        <td class="nowrap"><a href="#order/${o.id}" class="row-link">Order ${o.id}</a></td>
-        <td class="nowrap">${escapeHtml(o.customer_name)}</td>
-        <td class="nowrap">${escapeHtml(o.cabinet_type)}<br><span class="muted">${colorLabel(o.color)}</span></td>
+        <td class="nowrap"><a href="#order/${o.id}" class="row-link">Order ${o.id}</a><div class="sub">${escapeHtml(o.customer_name)}</div></td>
+        <td class="nowrap">${escapeHtml(o.cabinet_type)}<div class="sub">${colorLabel(o.color)}</div></td>
         <td class="num">${o.quantity}</td>
-        ${STAGES.map((s) => stageCell(o, s)).join("")}
+        <td class="strip-cell">${stageStrip(o)}</td>
         <td class="nowrap">${shortDate(o.completion_date)}</td>
-        <td class="nowrap">${projectedCell(o)}</td>
-        <td class="nowrap"><span class="tag ${cls}">${label}</span></td>
+        <td class="nowrap">${o.projected_finish ? shortDate(o.projected_finish) : `<span class="muted">No plan</span>`}${late > 0 ? `<div class="sub tag-late">${plural(late, "day")} late</div>` : ""}</td>
+        <td class="nowrap"><span class="status ${cls}">${label}</span></td>
       </tr>`;
     }).join("")}</tbody>
   </table>`;
@@ -160,20 +178,64 @@ function renderOverview() {
   summary += absent ? ` ${plural(absent, "worker")} absent ${dayWord}.` : ` Everyone is in ${dayWord}.`;
   $("summary").innerHTML = summary;
 
+  renderFlow(open);
   renderAlerts();
   renderDrafts();
   $("overviewOrders").innerHTML = ordersTable(open);
   renderWorkerBoard();
 }
 
+/** Latest entry per worker today (events arrive newest first). */
+function latestByWorker() {
+  const latest = new Map();
+  for (const e of state.events) if (!latest.has(e.worker_id)) latest.set(e.worker_id, e);
+  return latest;
+}
+
+function renderFlow(open) {
+  const working = [...latestByWorker().values()].filter((e) => e.event_type === "start");
+  const stages = STAGES.map((stage) => ({
+    stage,
+    ready: open.reduce((n, o) => n + readyUnits(o, stage), 0),
+    left: open.reduce((n, o) => n + o.quantity - (o.stages[stage] || 0), 0),
+    working: working.filter((e) => e.stage === stage).length,
+  }));
+  const most = Math.max(...stages.map((s) => s.ready));
+  $("flow").innerHTML = stages.map((s) => `<li class="${s.ready && s.ready === most ? "pile" : ""}">
+      <span class="flow-stage">${escapeHtml(STAGE_SHORT[s.stage])}</span>
+      <span class="flow-ready">${s.ready}</span>
+      <span class="flow-bar"><i style="width:${most ? (s.ready / most) * 100 : 0}%"></i></span>
+      <span class="flow-note">${s.left ? `${s.left} still to do` : "Nothing left"}${s.working ? `, ${s.working} working` : ""}</span>
+    </li>`).join("");
+}
+
+/** Alerts of one kind about three or more orders become one line listing the orders. */
+function groupedAlerts() {
+  const byKind = new Map();
+  for (const a of state.alerts) byKind.set(a.kind, [...(byKind.get(a.kind) || []), a]);
+  const rows = [];
+  for (const [kind, list] of byKind) {
+    const orders = list.filter((a) => a.order_id);
+    if (orders.length < 3) { rows.push(...list); continue; }
+    rows.push({
+      kind, severity: orders[0].severity, orderIds: orders.map((a) => a.order_id),
+      message: (GROUP_MESSAGE[kind] || "{n} orders need a look.").replace("{n}", orders.length),
+    });
+    rows.push(...list.filter((a) => !a.order_id));
+  }
+  return rows;
+}
+
 function renderAlerts() {
-  const shown = state.showAllAlerts ? state.alerts : state.alerts.slice(0, ALERTS_SHOWN);
+  const all = groupedAlerts();
+  const shown = state.showAllAlerts ? all : all.slice(0, ALERTS_SHOWN);
   $("alerts").innerHTML = shown.map((a) => `<li>
       <span class="tag ${SEVERITY_CLASS[a.severity]}">${ALERT_LABEL[a.kind] || a.kind}</span>
-      <span>${escapeHtml(a.message)}</span>
-      ${a.order_id ? `<a href="#order/${a.order_id}">Open</a>` : "<span></span>"}
+      ${a.orderIds
+        ? `<span>${escapeHtml(a.message)}<span class="order-links">${a.orderIds.map((id) => `<a href="#order/${id}">Order ${id}</a>`).join("")}</span></span><span></span>`
+        : `<span>${escapeHtml(a.message)}</span>${a.order_id ? `<a href="#order/${a.order_id}">Open</a>` : "<span></span>"}`}
     </li>`).join("");
-  const hidden = state.alerts.length - shown.length;
+  const hidden = all.length - shown.length;
   $("alertsMore").innerHTML = !state.alerts.length
     ? `<p class="ok-line" style="padding:0">Nothing needs attention. Every order is on plan.</p>`
     : hidden > 0 ? `<button type="button" class="btn btn-quiet" data-show-alerts>Show ${hidden} more</button>` : "";
@@ -235,54 +297,48 @@ function renderWorkerBoard() {
 
   const byRole = new Map();
   for (const w of state.resources) byRole.set(w.role, [...(byRole.get(w.role) || []), w]);
+  const latest = latestByWorker();
 
-  const rows = [...byRole].map(([role, workers]) => `
-    <tr class="group"><td colspan="4">${escapeHtml(ROLE_PLURAL[role] || role)}</td></tr>
-    ${workers.map((w) => workerRow(w, today)).join("")}`).join("");
-
-  $("workerBoard").innerHTML = `<table class="data">
-    <thead><tr><th>Worker</th><th>Now</th><th>Finished today</th><th>${planToday ? "Next planned" : "First planned"}</th></tr></thead>
-    <tbody>${rows}</tbody>
-  </table>`;
+  $("workerBoard").innerHTML = [...byRole].map(([role, workers]) => `<section>
+      <h3>${escapeHtml(ROLE_PLURAL[role] || role)}</h3>
+      <ul>${workers.map((w) => workerItem(w, today, latest.get(w.id))).join("")}</ul>
+    </section>`).join("");
 }
 
-function workerRow(worker, today) {
-  const events = state.events.filter((e) => e.worker_id === worker.id);  // newest first
+function workerItem(worker, today, latest) {
   const absence = state.attendance.find((a) => a.resource === worker.id && a.date === today);
-  const latest = events[0];
-
-  let now = `<span class="muted">No task started</span>`;
+  let now = `<span class="muted">Not started</span>`;
   if (absence) now = `<span class="now-absent">Absent${absence.reason ? `: ${escapeHtml(absence.reason)}` : ""}</span>`;
   else if (latest?.event_type === "start") {
-    now = `<span class="now-working">Order ${latest.order_id}, ${escapeHtml(STAGE_SHORT[latest.stage])}</span> since ${clockTime(latest.timestamp)}`;
+    now = `<span class="now-working">Order ${latest.order_id}, ${escapeHtml(STAGE_SHORT[latest.stage])}</span> <span class="muted">since ${clockTime(latest.timestamp)}</span>`;
   } else if (latest) {
     now = `<span class="muted">Last entry ${clockTime(latest.timestamp)}</span>`;
   }
 
   const finished = new Map();
-  for (const e of events) {
-    if (e.event_type !== "finish") continue;
+  for (const e of state.events) {
+    if (e.worker_id !== worker.id || e.event_type !== "finish") continue;
     const k = `Order ${e.order_id} ${STAGE_SHORT[e.stage]}`;
     finished.set(k, (finished.get(k) || 0) + e.units);
   }
   const total = [...finished.values()].reduce((a, b) => a + b, 0);
-  const finishedText = total
-    ? `${plural(total, "unit")} <span class="muted">(${[...finished].map(([k, n]) => `${k}: ${n}`).join(", ")})</span>`
-    : `<span class="muted">None</span>`;
+  const done = total
+    ? `<span class="done-today" title="${escapeHtml([...finished].map(([k, n]) => `${k}: ${n}`).join("\n"))}">${total} done today</span>`
+    : "";
 
   const planned = state.plan.workers[worker.id] || { absent: false, tasks: [] };
-  const tasks = planned.tasks;
-  const next = tasks[0];
-  const nextText = planned.absent ? `<span class="now-absent">Absent ${state.plan.plan_date === today ? "today" : shortDate(state.plan.plan_date)}</span>` : next
-    ? `Order ${next.order_id}, ${escapeHtml(STAGE_SHORT[next.stage])} at ${clockTime(next.start)}${tasks.length > 1 ? ` <span class="muted">and ${tasks.length - 1} more</span>` : ""}`
-    : `<span class="muted">Nothing planned</span>`;
+  const next = planned.tasks[0];
+  const nextText = planned.absent
+    ? `Absent ${state.plan.plan_date === today ? "today" : shortDate(state.plan.plan_date)}`
+    : next
+      ? `Next: Order ${next.order_id}, ${escapeHtml(STAGE_SHORT[next.stage])} at ${clockTime(next.start)}${planned.tasks.length > 1 ? `, then ${planned.tasks.length - 1} more` : ""}`
+      : "Nothing planned";
 
-  return `<tr>
-    <td class="nowrap"><strong>${escapeHtml(workerName(worker))}</strong></td>
-    <td>${now}</td>
-    <td>${finishedText}</td>
-    <td>${nextText}</td>
-  </tr>`;
+  return `<li${absence ? ' class="away"' : ""}>
+    <strong>${escapeHtml(workerName(worker))}</strong>
+    <div><div>${now}</div><div class="sub">${nextText}</div></div>
+    ${done}
+  </li>`;
 }
 
 // --- order detail ------------------------------------------------------------

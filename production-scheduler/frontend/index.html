@@ -10,7 +10,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="theme.css" />
     <style>
-      main { max-width: 1320px; margin: 0 auto; padding: 1.75rem 1.5rem 5rem; }
+      main { width: 100%; max-width: 1320px; margin: 0 auto; padding: 2rem 2rem 5rem; }
+      @media (max-width: 600px) { main { padding: 1.25rem 1rem 4rem; } }
       .view > * + * { margin-top: 1.5rem; }
       .page-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
       .page-head h1 { font-size: 2rem; }
@@ -29,6 +30,9 @@
       .alerts a { color: var(--walnut); font-weight: 600; text-decoration: none; white-space: nowrap; }
       .alerts a:hover { text-decoration: underline; }
       .alerts-more { padding: 0 1.25rem 1rem; }
+      .order-links { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.45rem; }
+      .order-links a { padding: 0.2rem 0.55rem; border: 1px solid var(--line-strong); border-radius: var(--r-sm); font-size: 0.9rem; }
+      .order-links a:hover { border-color: var(--walnut); text-decoration: none; }
       .ok-line { padding: 0 1.25rem 1.25rem; color: var(--ok); font-weight: 500; }
 
       .drafts { padding: 0 1.25rem 1rem; }
@@ -39,9 +43,40 @@
       .draft .form-row { margin-top: 0.6rem; }
       .draft .field input, .draft .field select { min-height: 40px; font-size: 0.95rem; }
 
-      /* Worker board */
+      .sub { margin-top: 2px; font-size: 0.85rem; color: var(--ink-soft); }
+      .status { display: inline-block; padding: 0.15rem 0.55rem; border-radius: var(--r-sm); background: color-mix(in srgb, currentColor 10%, transparent); }
+      table.orders td { padding-top: 0.6rem; padding-bottom: 0.6rem; }
+
+      /* Where the work is: the six stages left to right, the fullest stage in walnut */
+      .flow { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); list-style: none; margin: 0; padding: 0 0 1.25rem; }
+      .flow li { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.25rem 1.25rem; }
+      .flow li + li { border-left: 1px solid var(--line); }
+      .flow-stage { font-weight: 500; }
+      .flow-ready { font-family: var(--font-tight); font-size: 2.5rem; font-weight: 600; line-height: 1; color: var(--ink-soft); }
+      .flow .pile .flow-ready { color: var(--walnut); }
+      .flow-bar { height: 6px; border-radius: 2px; background: var(--unit-wait); overflow: hidden; }
+      .flow-bar i { display: block; height: 100%; background: var(--oak); }
+      .flow .pile .flow-bar i { background: var(--walnut); }
+      .flow-note { font-size: 0.85rem; color: var(--ink-soft); }
+      @media (max-width: 760px) {
+        .flow { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 1rem; }
+        .flow li:nth-child(4) { border-left: 0; }
+      }
+
+      /* Shop floor: one column per role */
       .now-working { color: var(--ok); font-weight: 500; }
       .now-absent { color: var(--late); font-weight: 500; }
+      .crew { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); }
+      .crew section + section { border-left: 1px solid var(--line); }
+      .crew h3 { padding: 0.75rem 1.25rem 0.5rem; color: var(--walnut); }
+      .crew ul { list-style: none; margin: 0; padding: 0 0 0.5rem; }
+      .crew li { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: baseline; padding: 0.55rem 1.25rem; border-top: 1px solid var(--line); font-size: 0.95rem; }
+      .crew li.away { background: color-mix(in srgb, var(--late) 6%, transparent); }
+      .done-today { font-size: 0.85rem; font-weight: 600; white-space: nowrap; cursor: help; }
+      @media (max-width: 1100px) {
+        .crew { grid-template-columns: 1fr; }
+        .crew section + section { border-left: 0; border-top: 1px solid var(--line); }
+      }
 
       /* Order detail */
       .detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
@@ -81,20 +116,21 @@
       dialog.zoom img { display: block; max-width: 92vw; max-height: 86vh; }
     </style>
   </head>
-  <body>
-    <header class="topbar">
+  <body class="owner">
+    <aside class="sidenav">
       <a class="brand" href="#overview"><img src="image-removebg-preview%20(1).png" alt="" /><span>BA Cabinet Concepts</span></a>
       <nav aria-label="Main">
         <a href="#overview">Overview</a>
-        <a href="#orders">Orders</a>
-        <a href="#attendance">Attendance</a>
-        <a href="#history">History</a>
+        <a href="#orders">Orders <span class="count" id="countOrders"></span></a>
+        <a href="#attendance">Attendance <span class="count" id="countAbsent"></span></a>
+        <a href="#history">History <span class="count" id="countHistory"></span></a>
         <a href="#specs">Specifications</a>
       </nav>
-      <span class="spacer"></span>
-      <a class="station-link" href="/station" target="_blank" rel="noopener">Work station</a>
-      <span id="clock" class="clock"></span>
-    </header>
+      <div class="side-foot">
+        <span id="clock" class="clock"></span>
+        <a class="station-link" href="/station" target="_blank" rel="noopener">Open work station</a>
+      </div>
+    </aside>
 
     <main>
       <!-- Overview -->
@@ -103,6 +139,10 @@
           <h1 id="todayTitle"></h1>
         </div>
         <p id="summary" class="summary"></p>
+        <div class="panel">
+          <div class="panel-head"><h2>Where the work is</h2><p class="muted">Units ready at each stage, across all orders</p></div>
+          <ol id="flow" class="flow"></ol>
+        </div>
         <div id="attention" class="attention">
           <div class="panel">
             <div class="panel-head"><h2>Needs attention</h2></div>
@@ -115,12 +155,12 @@
           </div>
         </div>
         <div class="panel">
-          <div class="panel-head"><h2>Orders in production</h2><p class="muted">Units done per stage, earliest due first</p></div>
+          <div class="panel-head"><h2>Orders in production</h2><p class="muted">Earliest due first. Select an order to see its plan.</p></div>
           <div class="table-wrap" id="overviewOrders"></div>
         </div>
         <div class="panel">
           <div class="panel-head"><h2>Shop floor</h2><p id="boardNote" class="muted"></p></div>
-          <div class="table-wrap" id="workerBoard"></div>
+          <div id="workerBoard" class="crew"></div>
         </div>
       </section>
 
