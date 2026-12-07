@@ -84,8 +84,8 @@
       .detail-facts { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-top: 0.4rem; color: var(--ink-soft); }
       .detail-actions { display: flex; gap: 0.5rem; }
       .dates { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0; }
-      .dates div { padding: 1rem 1.25rem; border-right: 1px solid var(--line); }
-      .dates div:last-child { border-right: 0; }
+      .dates > div { padding: 1rem 1.25rem; border-right: 1px solid var(--line); }
+      .dates > div:last-child { border-right: 0; }
       .dates dt { font-size: 0.85rem; color: var(--ink-soft); }
       .dates dd { margin: 0.2rem 0 0; font-family: var(--font-tight); font-size: 1.35rem; font-weight: 600; }
 
@@ -99,7 +99,20 @@
       .tl-head .tl-track { height: auto; border-left: 0; }
       .tl-head .tl-days { position: static; }
       .tl-head .tl-days i { font-style: normal; font-size: 0.8rem; color: var(--ink-soft); border-right: 0; padding: 0 0 0.25rem 0.25rem; white-space: nowrap; overflow: hidden; }
-      .tl-done { font-size: 0.85rem; color: var(--ink-soft); padding-left: 0.5rem; }
+      .progress-cell .strip-label { display: none; }
+      .progress-cell .strip { margin-top: 0.5rem; }
+      tr.finished td { color: var(--ink-soft); }
+      table.events .time-col { width: 6rem; }
+      table.events td:nth-child(2) { width: 16rem; }
+
+      /* Attendance */
+      table.absences td:first-child { width: 8rem; }
+      details.past { border-top: 1px solid var(--line); }
+      details.past summary { padding: 0.9rem 1.25rem; color: var(--ink-soft); font-weight: 500; cursor: pointer; }
+      details.past summary:hover { color: var(--ink); }
+      details.past table td { color: var(--ink-soft); }
+      #attendanceTable .empty { margin: 0 1.25rem 1.25rem; }
+      #workerSelect { min-width: 12rem; }
 
       /* Specifications */
       .spec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem; }
@@ -109,8 +122,11 @@
       .swatches div { border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; font-size: 0.9rem; }
       .swatches div span { display: block; height: 56px; }
       .swatches div p { padding: 0.4rem 0.6rem; }
-      .rules { padding: 0 1.25rem 1.25rem; max-width: 75ch; }
-      .rules li + li { margin-top: 0.4rem; }
+      .rules { margin: 0; padding: 0 1.25rem 1.25rem 2.5rem; max-width: 75ch; }
+      .rules li + li { margin-top: 0.5rem; }
+      .rules li::marker { color: var(--walnut); }
+      .plan-rules { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+      @media (max-width: 980px) { .plan-rules { grid-template-columns: minmax(0, 1fr); } }
       dialog.zoom { border: 0; padding: 0; border-radius: var(--r); max-width: 92vw; }
       dialog.zoom::backdrop { background: rgba(35, 40, 44, 0.7); }
       dialog.zoom img { display: block; max-width: 92vw; max-height: 86vh; }
@@ -219,7 +235,7 @@
           </form>
         </div>
         <div class="panel">
-          <div class="panel-head"><h2>Absences</h2></div>
+          <div class="panel-head"><h2>Absences</h2><p class="muted">Today and coming up</p></div>
           <div class="table-wrap" id="attendanceTable"></div>
         </div>
       </section>
@@ -227,6 +243,7 @@
       <!-- History -->
       <section id="view-history" class="view" hidden>
         <div class="page-head"><h1>Completed orders</h1></div>
+        <p id="historySummary" class="summary"></p>
         <div class="panel"><div class="table-wrap" id="historyTable"></div></div>
       </section>
 
@@ -286,6 +303,7 @@
           <div id="swatches" class="swatches"></div>
         </div>
 
+        <div class="plan-rules">
         <div class="panel">
           <div class="panel-head"><h2>How the plan is made</h2></div>
           <!-- Keep in step with backend/scheduler.py -->
@@ -311,6 +329,7 @@
               <tr><td>Shelves</td><td class="num">5.84</td></tr>
             </tbody>
           </table>
+        </div>
         </div>
       </section>
     </main>

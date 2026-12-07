@@ -373,7 +373,7 @@ async function renderOrderDetail(id) {
       <div><dt>Due</dt><dd>${shortDate(order.completion_date)}</dd></div>
       <div><dt>${order.status === "Completed" ? "Finished" : "Projected finish"}</dt><dd>${order.projected_finish ? `${shortDate(order.projected_finish)} ${clockTime(order.projected_finish)}` : "No plan"}</dd></div>
       <div><dt>Work started</dt><dd>${order.started ? shortDate(order.start_date) : "Not yet"}</dd></div>
-      <div><dt>Progress</dt><dd>${order.progress}%</dd></div>
+      <div class="progress-cell"><dt>Progress</dt><dd>${order.progress}%</dd>${stageStrip(order)}</div>
     </dl>
 
     <div class="panel" style="margin-top:1.5rem">
@@ -385,15 +385,14 @@ async function renderOrderDetail(id) {
         </div>
       </div>
       <div class="table-wrap"><table class="data">
-        <thead><tr><th>Stage</th><th>Units</th><th class="num">Done</th><th>Planned start</th><th>Planned end</th><th>Workers</th></tr></thead>
+        <thead><tr><th>Stage</th><th>Units</th><th class="num">Done</th><th>Planned</th><th>Workers</th></tr></thead>
         <tbody>${STAGES.map((stage) => {
           const w = order.schedule[stage];
-          return `<tr>
+          return `<tr${w ? "" : ' class="finished"'}>
             <td class="nowrap">${escapeHtml(stage)}</td>
             <td>${unitTrack(order, stage)}</td>
             <td class="num">${order.stages[stage] || 0}/${order.quantity}</td>
-            <td class="nowrap">${w ? `${shortDate(w.start)} ${clockTime(w.start)}` : `<span class="muted">Done</span>`}</td>
-            <td class="nowrap">${w ? `${shortDate(w.end)} ${clockTime(w.end)}` : ""}</td>
+            <td class="nowrap">${w ? planWindow(w) : "Done"}</td>
             <td>${w ? escapeHtml(w.workers.join(", ")) : ""}</td>
           </tr>`;
         }).join("")}</tbody>
@@ -411,17 +410,29 @@ async function renderOrderDetail(id) {
     const { events } = await api(`/events?order_id=${id}`);
     const target = $("orderEvents");
     if (!target) return;
-    target.innerHTML = events.length ? `<table class="data">
-      <thead><tr><th>When</th><th>Worker</th><th>Entry</th></tr></thead>
-      <tbody>${events.map((e) => `<tr>
-        <td class="nowrap">${shortDate(e.timestamp)} ${clockTime(e.timestamp)}</td>
-        <td>${e.worker_id === "SYSTEM" ? `<span class="muted">Imported from the old system</span>` : escapeHtml(e.worker_id)}</td>
-        <td>${e.event_type === "start" ? `Started ${escapeHtml(e.stage)}` : `Finished ${e.units} &times; ${escapeHtml(e.stage)}`}</td>
-      </tr>`).join("")}</tbody></table>`
+    let day = "";
+    const rows = events.map((e) => {
+      const header = e.timestamp.slice(0, 10) !== day
+        ? `<tr class="group"><td colspan="3">${longDate((day = e.timestamp.slice(0, 10)))}</td></tr>` : "";
+      return `${header}<tr>
+        <td class="nowrap time-col">${clockTime(e.timestamp)}</td>
+        <td class="nowrap">${e.worker_id === "SYSTEM" ? `<span class="muted">Imported from the old system</span>` : escapeHtml(e.worker_id)}</td>
+        <td>${e.event_type === "start" ? `Started ${escapeHtml(e.stage)}` : `Finished ${plural(e.units, "unit")} of ${escapeHtml(e.stage)}`}</td>
+      </tr>`;
+    }).join("");
+    target.innerHTML = events.length ? `<table class="data events">
+      <thead><tr><th>Time</th><th>Worker</th><th>Entry</th></tr></thead>
+      <tbody>${rows}</tbody></table>`
       : `<p class="empty" style="margin:0 1.25rem 1.25rem">Nothing recorded yet. Work is recorded at the work station.</p>`;
   } catch (error) {
     showToast(error.message, true);
   }
+}
+
+/** "Tue, Dec 8 08:00 to 08:40", or with the end date when it is another day. */
+function planWindow(w) {
+  const sameDay = w.start.slice(0, 10) === w.end.slice(0, 10);
+  return `${shortDate(w.start)} ${clockTime(w.start)} to ${sameDay ? "" : `${shortDate(w.end)} `}${clockTime(w.end)}`;
 }
 
 /** Planned stage windows on a day grid; each working day is drawn as 08:00 to 16:00. */
@@ -446,15 +457,13 @@ function timeline(order) {
   const labelEvery = days.length <= 14 ? 1 : 7;
   const grid = `<div class="tl-days">${days.map(() => "<i></i>").join("")}</div>`;
   return `<div class="panel" style="margin-top:1.5rem">
-    <div class="panel-head"><h2>Plan</h2><p class="muted">Each column is one working day</p></div>
+    <div class="panel-head"><h2>Plan for the remaining stages</h2><p class="muted">Each column is one working day</p></div>
     <div class="timeline">
       <div class="tl-row tl-head"><span></span><div class="tl-track"><div class="tl-days">${days.map((k, i) =>
         `<i>${i % labelEvery === 0 ? shortDate(k) : ""}</i>`).join("")}</div></div></div>
-      ${STAGES.map((stage) => {
+      ${STAGES.filter((stage) => order.schedule[stage]).map((stage) => {
         const w = order.schedule[stage];
-        const bar = w
-          ? `<div class="tl-bar" style="left:${pos(w.start)}%;width:${pos(w.end) - pos(w.start)}%" title="${escapeHtml(stage)}: ${shortDate(w.start)} ${clockTime(w.start)} to ${shortDate(w.end)} ${clockTime(w.end)}"></div>`
-          : `<span class="tl-done" style="position:absolute;top:7px">Done</span>`;
+        const bar = `<div class="tl-bar" style="left:${pos(w.start)}%;width:${pos(w.end) - pos(w.start)}%" title="${escapeHtml(stage)}: ${planWindow(w)}"></div>`;
         return `<div class="tl-row"><span>${escapeHtml(STAGE_SHORT[stage])}</span><div class="tl-track">${grid}${bar}</div></div>`;
       }).join("")}
     </div>
@@ -476,17 +485,28 @@ function renderAttendance() {
   if (!dateInput.value) dateInput.value = localDateKey();
 
   const today = localDateKey();
-  const records = [...state.attendance].sort((a, b) => b.date.localeCompare(a.date) || a.resource.localeCompare(b.resource));
-  $("attendanceTable").innerHTML = records.length ? `<table class="data">
-    <thead><tr><th>Date</th><th>Worker</th><th>Role</th><th>Reason</th><th></th></tr></thead>
-    <tbody>${records.map((r) => `<tr${r.date < today ? ' class="muted"' : ""}>
-      <td class="nowrap">${shortDate(r.date)}${r.date === today ? " <strong>(today)</strong>" : ""}</td>
-      <td>${escapeHtml(r.resource)}</td>
-      <td>${escapeHtml(r.role)}</td>
-      <td>${escapeHtml(r.reason || "")}</td>
-      <td class="num"><button type="button" class="btn btn-small btn-quiet btn-danger" data-remove-absence="${r.id}">Remove</button></td>
-    </tr>`).join("")}</tbody></table>`
-    : `<p class="empty" style="margin:0 1.25rem 1.25rem">No absences recorded.</p>`;
+  const byDate = (list, newestFirst) => {
+    const days = new Map();
+    for (const r of list) days.set(r.date, [...(days.get(r.date) || []), r]);
+    return [...days].sort(([a], [b]) => (newestFirst ? b.localeCompare(a) : a.localeCompare(b)));
+  };
+  const table = (groups) => `<table class="data absences">
+    <thead><tr><th>Worker</th><th>Role</th><th>Reason</th><th></th></tr></thead>
+    <tbody>${groups.map(([date, list]) => `
+      <tr class="group"><td colspan="4">${longDate(date)}${date === today ? " (today)" : ""}<span class="muted">, ${plural(list.length, "worker")}</span></td></tr>
+      ${list.sort((a, b) => a.resource.localeCompare(b.resource)).map((r) => `<tr>
+        <td class="nowrap"><strong>${escapeHtml(r.resource)}</strong></td>
+        <td>${escapeHtml(r.role)}</td>
+        <td>${r.reason ? escapeHtml(r.reason) : `<span class="muted">No reason given</span>`}</td>
+        <td class="num"><button type="button" class="btn btn-small btn-quiet btn-danger" data-remove-absence="${r.id}">Remove</button></td>
+      </tr>`).join("")}`).join("")}</tbody></table>`;
+
+  const upcoming = byDate(state.attendance.filter((r) => r.date >= today), false);
+  const past = byDate(state.attendance.filter((r) => r.date < today), true);
+  const pastCount = past.reduce((n, [, list]) => n + list.length, 0);
+  $("attendanceTable").innerHTML =
+    (upcoming.length ? table(upcoming) : `<p class="empty">No absences today or coming up.</p>`) +
+    (past.length ? `<details class="past"><summary>Earlier absences (${pastCount})</summary>${table(past)}</details>` : "");
 }
 
 // --- history -----------------------------------------------------------------
@@ -494,19 +514,24 @@ function renderAttendance() {
 function renderHistory() {
   const done = state.orders.filter((o) => o.status === "Completed")
     .sort((a, b) => (b.completed_at || "").localeCompare(a.completed_at || ""));
+  const lateCount = done.filter((o) => o.completed_at && dayDiff(o.completion_date, o.completed_at) > 0).length;
+  $("historySummary").innerHTML = done.length
+    ? `<strong>${plural(done.length, "order")}</strong> completed, ${lateCount ? `<strong class="late">${lateCount} late</strong>` : "all on time"}.`
+    : "";
   $("historyTable").innerHTML = done.length ? `<table class="data">
-    <thead><tr><th>Order</th><th>Customer</th><th>Cabinet</th><th class="num">Qty</th><th>Started</th><th>Finished</th><th>Due</th><th>Result</th><th></th></tr></thead>
+    <thead><tr><th>Order</th><th>Cabinet</th><th class="num">Qty</th><th>Started</th><th>Finished</th><th class="num">Days taken</th><th>Due</th><th>Result</th><th></th></tr></thead>
     <tbody>${done.map((o) => {
       const late = o.completed_at ? dayDiff(o.completion_date, o.completed_at) : 0;
+      const took = o.start_date && o.completed_at ? dayDiff(o.start_date, o.completed_at) + 1 : "";
       return `<tr class="link" data-href="#order/${o.id}">
-        <td class="nowrap"><a href="#order/${o.id}">Order ${o.id}</a></td>
-        <td>${escapeHtml(o.customer_name)}</td>
-        <td class="nowrap">${escapeHtml(o.cabinet_type)}<br><span class="muted">${colorLabel(o.color)}</span></td>
+        <td class="nowrap"><a href="#order/${o.id}">Order ${o.id}</a><div class="sub">${escapeHtml(o.customer_name)}</div></td>
+        <td class="nowrap">${escapeHtml(o.cabinet_type)}<div class="sub">${colorLabel(o.color)}</div></td>
         <td class="num">${o.quantity}</td>
         <td class="nowrap">${shortDate(o.start_date)}</td>
         <td class="nowrap">${shortDate(o.completed_at)}</td>
+        <td class="num">${took}</td>
         <td class="nowrap">${shortDate(o.completion_date)}</td>
-        <td class="nowrap">${late > 0 ? `<span class="tag tag-late">${plural(late, "day")} late</span>` : `<span class="tag tag-ok">On time</span>`}</td>
+        <td class="nowrap">${late > 0 ? `<span class="status tag-late">${plural(late, "day")} late</span>` : `<span class="status tag-ok">On time</span>`}</td>
         <td class="num"><button type="button" class="btn btn-small btn-quiet btn-danger" data-delete-order="${o.id}">Delete</button></td>
       </tr>`;
     }).join("")}</tbody></table>`
