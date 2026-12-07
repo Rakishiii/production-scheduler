@@ -6,7 +6,7 @@ import pytest
 
 import app as app_module
 from app import RESOURCE_CATALOG, connect_db
-from scheduler import CNC_STAGES, PROCESS_NAMES, STAGE_HOURS, Calendar, plan, simulate
+from scheduler import CNC_STAGES, PROCESS_NAMES, STAGE_HOURS, STUDY_HOURS, Calendar, plan, simulate, stage_minutes
 
 MONDAY = datetime(2026, 3, 2, 8, 0)
 ALL_WORKERS = [{"id": w["id"], "role": w["role"]} for w in RESOURCE_CATALOG]
@@ -63,6 +63,15 @@ def test_single_unit_exact_timeline():
     assert stages["Packing"]["end"] == "2026-03-03T11:00"
     assert result["orders"][1]["projected_finish"] == "2026-03-03T11:00"
     assert stages["CNC Cutting"]["workers"] == ["MO1"]
+
+
+def test_cabinet_type_uses_time_study_hours():
+    for cabinet_type, hours in STUDY_HOURS.items():
+        total = sum(stage_minutes(cabinet_type, s) for s in PROCESS_NAMES)
+        assert abs(total - hours * 60) <= 3, cabinet_type  # per-stage rounding only
+    tall = dict(order(), cabinet_type="Tall Cabinet")
+    # 60+60+60 min CNC, 161 Assembly (11:00-12:00, 13:00-14:41), 20 QA, 40 Packing.
+    assert plan([tall], ALL_WORKERS, set(), MONDAY)["orders"][1]["projected_finish"] == "2026-03-02T15:41"
 
 
 def test_finished_units_are_not_rescheduled():

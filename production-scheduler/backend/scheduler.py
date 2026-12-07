@@ -28,6 +28,17 @@ STAGE_HOURS = {
     "Packing": 1,
 }
 PROCESS_NAMES = list(STAGE_HOURS)
+BASE_TOTAL_HOURS = sum(STAGE_HOURS.values())
+# Time and motion study, standard hours per cabinet (30% allowance, Appendix C). The study gives
+# only totals, so each type keeps the STAGE_HOURS split, scaled to its measured total.
+STUDY_HOURS = {"Tall Cabinet": 6.70, "Hanging Cabinet": 8.46, "Shelves": 5.84}
+
+
+def stage_minutes(cabinet_type, stage):
+    """Working minutes for one cabinet of this type in this stage. Unknown types use STAGE_HOURS."""
+    scale = STUDY_HOURS.get(cabinet_type, BASE_TOTAL_HOURS) / BASE_TOTAL_HOURS
+    return round(STAGE_HOURS[stage] * 60 * scale)
+
 # Role allowed to work each stage.
 STAGE_ROLE = {
     "CNC Cutting": "Machine Operator",
@@ -114,7 +125,8 @@ def slack_priority(slack_days):
 def plan(orders, workers, absences, now):
     """Schedule all remaining units and summarize per order and per worker.
 
-    orders:   [{"id", "quantity", "completion_date": "YYYY-MM-DD", "done": {stage: finished units}}]
+    orders:   [{"id", "quantity", "completion_date": "YYYY-MM-DD", "done": {stage: finished units},
+                "cabinet_type" (optional; sets the hours, see stage_minutes)}]
     workers:  [{"id", "role"}]
     absences: {(worker_id, "YYYY-MM-DD")}
     now:      datetime
@@ -127,6 +139,7 @@ def simulate(orders, workers, absences, now):
     """Return (calendar, unit tasks) with start/end in working minutes."""
     cal = Calendar(now)
     due_key = {o["id"]: (o["completion_date"], o["id"]) for o in orders}
+    type_of = {o["id"]: o.get("cabinet_type") for o in orders}
 
     # Ready times of units waiting at each (order, stage).
     ready = {}
@@ -176,7 +189,7 @@ def simulate(orders, workers, absences, now):
             waiting.add(worker)  # nothing ready for this worker until someone else finishes a unit
             continue
         _, order_id, stage, start = best
-        end = cal.advance(worker, start, int(STAGE_HOURS[stage] * 60), absences)
+        end = cal.advance(worker, start, stage_minutes(type_of[order_id], stage), absences)
         if end > cal.limit:
             del free[worker]  # cannot finish within the horizon
             continue

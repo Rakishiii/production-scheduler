@@ -391,7 +391,8 @@ def build_schedule(conn, now):
     workers = [dict(row) for row in conn.execute("SELECT id, role FROM workers WHERE active = 1 ORDER BY rowid")]
     absences = {(row["worker_id"], row["date"]) for row in conn.execute("SELECT worker_id, date FROM attendance")}
     plan = scheduler.plan(
-        [{"id": o["id"], "quantity": o["quantity"], "completion_date": o["completion_date"], "done": o["stages"]}
+        [{"id": o["id"], "quantity": o["quantity"], "completion_date": o["completion_date"], "done": o["stages"],
+          "cabinet_type": o["cabinet_type"]}
          for o in open_orders],
         workers, absences, now,
     )

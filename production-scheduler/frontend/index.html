@@ -251,7 +251,7 @@
           <!-- Keep in step with backend/scheduler.py -->
           <ul class="rules">
             <li>Every cabinet goes through CNC Cutting, CNC Edging, CNC Routing, Assembly, Quality Assurance and Packing, in that order. A unit can move to the next stage as soon as it is finished in the previous one.</li>
-            <li>Standard hours per cabinet: Cutting 1.5, Edging 1.5, Routing 1.5, Assembly 4, Quality Assurance 0.5, Packing 1. That is 10 hours for every cabinet type.</li>
+            <li>Hours per cabinet come from the time and motion study below: Tall 6.70, Hanging 8.46, Shelves 5.84. The study gives only the total, so each type is split over the stages in the same proportions: Cutting 15%, Edging 15%, Routing 15%, Assembly 40%, Quality Assurance 5%, Packing 10%.</li>
             <li>Machine operators run the CNC machines, one unit per machine at a time. MO1 runs Cutting, MO2 Edging and MO3 Routing; another operator covers a machine only on days its own operator is absent.</li>
             <li>Carpenters do Assembly and Quality Assurance. Helpers do Packing.</li>
             <li>Working time is Monday to Saturday, 08:00 to 12:00 and 13:00 to 16:00: 7 hours a day.</li>
@@ -262,7 +262,7 @@
         </div>
 
         <div class="panel">
-          <div class="panel-head"><h2>Time and motion study</h2><p class="muted">Standard time with 30% allowance, Appendix C. Not used by the planner yet.</p></div>
+          <div class="panel-head"><h2>Time and motion study</h2><p class="muted">Standard time with 30% allowance, Appendix C. Used by the planner.</p></div>
           <table class="data">
             <thead><tr><th>Product</th><th class="num">Standard time (hours)</th></tr></thead>
             <tbody>
