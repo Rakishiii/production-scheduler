@@ -46,6 +46,7 @@ production-scheduler/
     scheduler.py      the planner (pure Python, no database)
     migrate_json.py   one-time import of the old orders.json / attendance.json
     backup.py         daily database copy (run by the BACabinet Backup task)
+    seed_demo.py      made-up demo data for the public demo only (wipes orders; needs DEMO=1)
     test_*.py         tests (pytest)
     production.db     SQLite database (created on first start, not in git)
   frontend/
@@ -197,6 +198,42 @@ BACKUP_DIR=D:\BACabinet-backups
 To restore: stop the `BACabinet App` task, copy a backup over `backend\production.db`, delete `production.db-wal` and `production.db-shm` if present, then start the task again.
 
 To remove the tasks: `Get-ScheduledTask -TaskName "BACabinet*" | Unregister-ScheduledTask -Confirm:$false`
+
+## 8. Public demo (optional, PythonAnywhere free plan)
+
+A separate copy with made-up orders, for showing the project. It never touches the shop PC, its
+database or its tokens. n8n and Telegram are not part of the demo (they need an always-on server).
+`backend/seed_demo.py` deletes all orders and writes the demo set dated around today; it refuses to
+run unless `DEMO=1`. Never run it on the shop PC.
+
+1. Sign up at pythonanywhere.com (Beginner, free). Your site will be `https://<username>.pythonanywhere.com`.
+2. Open **Consoles > Bash** and run:
+   ```
+   git clone https://github.com/Rakishiii/production-scheduler.git
+   mkvirtualenv --python=python3.11 demo
+   pip install flask==3.0.3
+   cd ~/production-scheduler/production-scheduler
+   DEMO=1 DB_PATH=$HOME/demo.db TZ=Asia/Manila python backend/seed_demo.py
+   ```
+   (Use any Python 3.10+ that `mkvirtualenv` accepts.)
+3. **Web > Add a new web app > Manual configuration**, same Python version.
+4. On the Web tab, set **Virtualenv** to `/home/<username>/.virtualenvs/demo`.
+5. Click the **WSGI configuration file** link, replace everything with this, put your username in, save:
+   ```python
+   import os, sys, time
+   os.environ["TZ"] = "Asia/Manila"; time.tzset()   # shop hours are local time
+   os.environ["DB_PATH"] = "/home/<username>/demo.db"
+   sys.path.insert(0, "/home/<username>/production-scheduler/production-scheduler/backend")
+   from app import app as application
+   ```
+6. Click **Reload**, open the site. The work station is at `/station`.
+7. **Tasks**: add a daily task (any time) so visitors' changes are undone every night:
+   ```
+   cd ~/production-scheduler/production-scheduler && DEMO=1 DB_PATH=$HOME/demo.db TZ=Asia/Manila ~/.virtualenvs/demo/bin/python backend/seed_demo.py
+   ```
+8. Free web apps switch off after 3 months unless you log in and click **Run until 3 months from today** on the Web tab.
+
+Update the demo after pushing changes: in a Bash console `cd ~/production-scheduler && git pull`, then **Reload**.
 
 ## API
 
