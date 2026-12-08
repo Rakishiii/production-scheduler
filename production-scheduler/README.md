@@ -218,20 +218,33 @@ run unless `DEMO=1`. Never run it on the shop PC.
    (Use any Python 3.10+ that `mkvirtualenv` accepts.)
 3. **Web > Add a new web app > Manual configuration**, same Python version.
 4. On the Web tab, set **Virtualenv** to `/home/<username>/.virtualenvs/demo`.
-5. Click the **WSGI configuration file** link, replace everything with this, put your username in, save:
+5. Click the **WSGI configuration file** link, replace everything with this, put your username in (4 places), save.
+   The free plan has no scheduled tasks, so the first visit of each day (Manila time) resets the demo data:
    ```python
    import os, sys, time
+   from datetime import date, datetime
    os.environ["TZ"] = "Asia/Manila"; time.tzset()   # shop hours are local time
    os.environ["DB_PATH"] = "/home/<username>/demo.db"
    sys.path.insert(0, "/home/<username>/production-scheduler/production-scheduler/backend")
-   from app import app as application
+   from app import app, connect_db
+   from seed_demo import seed
+
+   MARK = "/home/<username>/demo-reset-day.txt"
+
+   def application(environ, start_response):
+       # Free plan has no scheduled tasks: the first visit of each day resets the demo data.
+       today = date.today().isoformat()
+       last = open(MARK).read() if os.path.exists(MARK) else ""
+       if last != today:
+           with open(MARK, "w") as f:
+               f.write(today)
+           conn = connect_db(os.environ["DB_PATH"])
+           seed(conn, datetime.now())
+           conn.close()
+       return app(environ, start_response)
    ```
-6. Click **Reload**, open the site. The work station is at `/station`.
-7. **Tasks**: add a daily task at 16:05 (UTC, which is 00:05 in Manila) so visitors' changes are undone every night:
-   ```
-   cd ~/production-scheduler/production-scheduler && DEMO=1 DB_PATH=$HOME/demo.db TZ=Asia/Manila ~/.virtualenvs/demo/bin/python backend/seed_demo.py
-   ```
-8. Free web apps switch off after 3 months unless you log in and click **Run until 3 months from today** on the Web tab.
+6. Click **Reload**, open the site. The work station is at `/station`. To reset by hand, run the last line of step 2 again.
+7. Free web apps switch off after 3 months unless you log in and click **Run until 3 months from today** on the Web tab.
 
 Update the demo after pushing changes: in a Bash console `cd ~/production-scheduler && git pull`, then **Reload**.
 

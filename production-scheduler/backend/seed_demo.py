@@ -1,7 +1,8 @@
 """Fill the database with made-up demo orders, dated around today. FOR THE PUBLIC DEMO ONLY.
 
 It deletes every order, event, absence and alert first, so it refuses to run unless DEMO=1.
-Run it once after deploying, then daily (PythonAnywhere scheduled task) to undo visitors' changes.
+Run it once after deploying; the demo's WSGI file then calls seed() on the first visit of each day
+(README section 8) to undo visitors' changes.
 Usage:  DEMO=1 python backend/seed_demo.py
 """
 
