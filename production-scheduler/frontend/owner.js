@@ -273,7 +273,7 @@ function draftEditor(d) {
       <label class="field">Cabinet type <select name="cabinet_type">
         ${["Tall Cabinet", "Hanging Cabinet", "Shelves"].map((t) => option(t, d.cabinet_type)).join("")}
       </select></label>
-      <label class="field">Color <select name="color">${colorOptions(d.color)}</select></label>
+      <label class="field">Color <select name="color" style="${colorEdge(d.color)}">${colorOptions(d.color)}</select></label>
       <label class="field" style="width: 6rem">Quantity <input name="quantity" type="number" min="3" max="50" value="${d.quantity}" /></label>
       <label class="field">Due date <input name="completion_date" type="date" value="${escapeHtml(d.completion_date)}" /></label>
     </div>
@@ -286,9 +286,21 @@ function draftEditor(d) {
 }
 
 function colorOptions(current = "") {
-  return `<option value="">Choose</option>` + Object.keys(LAMINATE)
-    .map((code) => `<option${code === current ? " selected" : ""}>${code}</option>`).join("");
+  return `<option value="">Choose</option>` + Object.entries(LAMINATE).map(([code, hex]) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const text = r * 0.299 + g * 0.587 + b * 0.114 < 140 ? "#fff" : "#000";  // readable on dark laminates
+    return `<option style="background:${hex};color:${text}"${code === current ? " selected" : ""}>${code}</option>`;
+  }).join("");
 }
+
+// The chosen laminate shows as a thick colored left edge on the select.
+function colorEdge(code) {
+  return LAMINATE[code] ? `border-left: 1.25rem solid ${LAMINATE[code]}` : "";
+}
+
+document.addEventListener("change", (event) => {
+  if (event.target.matches('select[name="color"]')) event.target.setAttribute("style", colorEdge(event.target.value));
+});
 
 function renderWorkerBoard() {
   const today = localDateKey();
@@ -608,6 +620,7 @@ document.addEventListener("submit", async (event) => {
     try {
       const order = await api("/orders", { method: "POST", body: JSON.stringify(values) });
       form.reset();
+      $("colorSelect").removeAttribute("style");
       showToast(`Order ${order.id} added. The plan is updated.`);
       await loadAll();
     } catch (e) {

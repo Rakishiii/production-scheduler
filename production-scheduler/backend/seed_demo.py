@@ -58,6 +58,8 @@ def seed(conn, now):
         conn.execute(f"DELETE FROM {table}")
     conn.execute("DELETE FROM sqlite_sequence")
 
+    # Workers already shown as busy: one running job each, and nobody absent today.
+    busy = {worker for worker, days, _ in ABSENCES if days == 0}
     for customer, kind, color, quantity, due_days, ago, done in ORDERS:
         start = working_day(today, -ago) if ago else today
         order_id = conn.execute(
@@ -80,15 +82,20 @@ def seed(conn, now):
                          stamp(day, 10 + 2 * part + index % 2)),
                     )
             # Work already picked up on the next stage shows as running on the shop floor.
+            # Dated today 08:00: the owner screen and the station only load today's events.
             following = index + 1
             if units and following < len(PROCESS_NAMES) and done[following] < units and ago:
                 stage_next = PROCESS_NAMES[following]
-                conn.execute(
-                    "INSERT INTO work_events (order_id, stage, worker_id, event_type, units, timestamp) "
-                    "VALUES (?, ?, ?, 'start', 0, ?)",
-                    (order_id, stage_next, STAGE_WORKERS[stage_next][order_id % len(STAGE_WORKERS[stage_next])],
-                     stamp(working_day(today, -1), 15)),
-                )
+                crew = STAGE_WORKERS[stage_next]
+                first = order_id % len(crew)
+                free = [w for w in crew[first:] + crew[:first] if w not in busy]
+                if free:
+                    busy.add(free[0])
+                    conn.execute(
+                        "INSERT INTO work_events (order_id, stage, worker_id, event_type, units, timestamp) "
+                        "VALUES (?, ?, ?, 'start', 0, ?)",
+                        (order_id, stage_next, free[0], stamp(today, 8)),
+                    )
 
     customer, kind, color, quantity, due_days = DRAFT
     conn.execute(

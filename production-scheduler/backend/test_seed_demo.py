@@ -26,6 +26,10 @@ def test_seed_is_consistent_and_resets(tmp_path):
         for stage, worker, ts in conn.execute("SELECT stage, worker_id, timestamp FROM work_events"):
             assert roles[worker] == STAGE_ROLE[stage]
             assert ts < now.isoformat()
+        # Some workers show as working today (the screens only load today's events), each on one job only.
+        starts = conn.execute("SELECT worker_id, timestamp FROM work_events WHERE event_type = 'start'").fetchall()
+        assert starts and all(ts.startswith(now.date().isoformat()) for _, ts in starts)
+        assert len({worker for worker, _ in starts}) == len(starts)
 
 
 def test_demo_pages_load(tmp_path):

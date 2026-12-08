@@ -227,7 +227,7 @@ run unless `DEMO=1`. Never run it on the shop PC.
    from app import app as application
    ```
 6. Click **Reload**, open the site. The work station is at `/station`.
-7. **Tasks**: add a daily task (any time) so visitors' changes are undone every night:
+7. **Tasks**: add a daily task at 16:05 (UTC, which is 00:05 in Manila) so visitors' changes are undone every night:
    ```
    cd ~/production-scheduler/production-scheduler && DEMO=1 DB_PATH=$HOME/demo.db TZ=Asia/Manila ~/.virtualenvs/demo/bin/python backend/seed_demo.py
    ```
